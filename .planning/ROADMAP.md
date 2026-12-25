@@ -32,6 +32,9 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. Custom aliases (`^[A-Za-z0-9_-]{3,32}$`) remain isolated from auto-generated IDs, return `409 Conflict` on duplicates, and return `422` for invalid or case-insensitive reserved slugs (`healthz`, `api`, `docs`, `redoc`, `openapi.json`, etc.); invalid `long_url` values (`MAX_URL_LENGTH=2048`, non-`http`/`https`, CRLF/backslashes, invalid hostnames, literal loopback, RFC1918, link-local, CGNAT `100.64.0.0/10`, and IPv6-mapped IPv4 unless `ALLOW_PRIVATE_URLS` relaxes IP blocking for tests) also return `422`.
   5. Every `4xx`/`5xx` API error returns plain JSON `{"error", "detail", "request_id"}` with standard HTTP status codes, and every request emits structured JSON logs via `structlog` containing `request_id`, `replica_id`, method, path, status, cache status, and latency.
 **Plans:** 4 plans (4 complete)
+**UI hint**: no
+
+### Phase 2: Redirection, Cache-Aside & Stampede Protection
 **Goal:** Callers can resolve short links at low latency with configurable `302`/`301` redirect semantics, accurate `404`/`410` lifecycle handling, resilient Redis caching with negative-cache race safety, and hot-key stampede protection.
 **Mode:** mvp
 **Depends on:** Phase 1
