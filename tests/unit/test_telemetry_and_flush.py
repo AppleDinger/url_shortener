@@ -21,6 +21,7 @@ from app.domain.models import PendingTelemetry
 from app.repositories.redis_scripts import RedisScripts
 from app.repositories.telemetry import (
     CLICKS_PENDING_KEY,
+    FLUSH_LOCK_KEY,
     HITS_PENDING_KEY,
     INFLIGHT_KEYS_SET,
     LAST_ACCESS_PENDING_KEY,
@@ -225,6 +226,45 @@ async def test_drain_inflight_sorts_chunks_and_preserves_inflight_on_pg_failure(
 
     # Subsequent drain with empty inflight set is a no-op
     assert await telemetry.drain_inflight(url_repo.flush_stats_batch, batch_size=2) == 0
+
+
+async def test_drain_inflight_skips_when_distributed_lock_held() -> None:
+    redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    scripts = RedisScripts(redis_client)
+    telemetry_1 = RedisTelemetryRepository(redis_client, scripts)
+    telemetry_2 = RedisTelemetryRepository(redis_client, scripts)
+    url_repo = InMemoryUrlRepository()
+    await _seed_url(url_repo, 1, "lock1")
+
+    await telemetry_1.record_redirect("lock1", "HIT", 1700000100.0)
+    await telemetry_1.swap_all_pending("api-1", 1)
+
+    entered_flush = asyncio.Event()
+    release_flush = asyncio.Event()
+    orig_flush = url_repo.flush_stats_batch
+
+    async def gated_flush(
+        items: Sequence[tuple[str, int, int, int, datetime | None]],
+    ) -> int:
+        entered_flush.set()
+        await release_flush.wait()
+        return await orig_flush(items)
+
+    task_1 = asyncio.create_task(telemetry_1.drain_inflight(gated_flush))
+    await entered_flush.wait()
+
+    assert await redis_client.exists(FLUSH_LOCK_KEY) == 1
+    # Concurrent replica sees lock:stats:flush held and skips without double-counting.
+    assert await telemetry_2.drain_inflight(url_repo.flush_stats_batch) == 0
+
+    release_flush.set()
+    assert await task_1 == 1
+    assert await redis_client.exists(FLUSH_LOCK_KEY) == 0
+
+    rec = await url_repo.get_by_short_code("lock1")
+    assert rec is not None
+    assert rec.click_count == 1
+    assert rec.cache_hits == 1
 
 
 async def test_postgres_flush_stats_batch_sorts_and_maps_transient_errors() -> None:

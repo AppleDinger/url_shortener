@@ -51,6 +51,7 @@ class ClickFlushWorker:
             return await self._telemetry_repo.drain_inflight(
                 self._url_repo.flush_stats_batch,
                 batch_size=self._batch_size,
+                lock_ttl_ms=max(int(self._timeout_seconds * 2000), 10_000),
             )
 
     async def _run_loop(self) -> None:

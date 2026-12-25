@@ -52,6 +52,7 @@ class TelemetryRepository(Protocol):
             [Sequence[tuple[str, int, int, int, datetime | None]]], Awaitable[int]
         ],
         batch_size: int = 500,
+        lock_ttl_ms: int = 30_000,
     ) -> int: ...
 
 
