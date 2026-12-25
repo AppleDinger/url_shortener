@@ -1,0 +1,1 @@
+{"content":"redis-py 8.2.1 (redis[hiredis]) with hiredis 3.5.0 (bundled C lib v1.5.0, Python >=3.9). redis-py 8 defaults to RESP3 via HELLO with fallback to RESP2; compatible with Redis 7.4/8.x, Valkey 7.2-9.x, and fakeredis 2.42.0.","source":"web","provider":"websearch","confidence":"MEDIUM","fetched_at":"2026-12-25T17:04:29.944Z","ttl":86400000,"kind":"docs"}
