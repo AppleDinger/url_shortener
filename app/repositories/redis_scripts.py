@@ -1,0 +1,60 @@
+"""Centralized Redis Lua script registry."""
+
+from __future__ import annotations
+
+from redis.asyncio import Redis
+from redis.exceptions import ResponseError
+
+from app.domain.exceptions import ServiceUnavailableError
+
+ID_SEQ_KEY = "id:seq"
+
+# Allocate a contiguous [lo, hi] block only if id:seq is initialized >= min_valid.
+# Never sets a TTL so volatile-lru eviction cannot drop the sequence counter.
+ALLOC_BLOCK_LUA = """
+local cur = tonumber(redis.call("GET", KEYS[1]) or "0")
+local min_valid = tonumber(ARGV[2])
+if cur == nil or cur < min_valid then
+    return {0, 0}
+end
+local block_size = tonumber(ARGV[1])
+local hi = redis.call("INCRBY", KEYS[1], block_size)
+local lo = hi - block_size + 1
+return {lo, hi}
+"""
+
+# Monotonically advance id:seq to safe_floor without ever regressing an active counter.
+SEED_FLOOR_LUA = """
+local floor = tonumber(ARGV[1])
+local cur = tonumber(redis.call("GET", KEYS[1]) or "0")
+if cur == nil or cur < floor then
+    redis.call("SET", KEYS[1], ARGV[1])
+    return floor
+end
+return cur
+"""
+
+
+class RedisScripts:
+    """Registers and executes atomic Redis Lua scripts via EVALSHA."""
+
+    def __init__(self, redis: Redis) -> None:
+        self._alloc_block = redis.register_script(ALLOC_BLOCK_LUA)
+        self._seed_floor = redis.register_script(SEED_FLOOR_LUA)
+
+    async def alloc_block(self, key: str, block_size: int, min_valid: int) -> tuple[int, int]:
+        """Atomically reserve a block of IDs, or return (0, 0) if unseeded."""
+        try:
+            result = await self._alloc_block(keys=[key], args=[block_size, min_valid])
+        except ResponseError as exc:
+            if "overflow" in str(exc).lower():
+                raise ServiceUnavailableError(
+                    "Allocated ID block exceeds valid BIGINT bounds"
+                ) from exc
+            raise
+        return int(result[0]), int(result[1])
+
+    async def seed_floor(self, key: str, safe_floor: int) -> int:
+        """Advance key to at least safe_floor and return the resulting value."""
+        result = await self._seed_floor(keys=[key], args=[safe_floor])
+        return int(result)
