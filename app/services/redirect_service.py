@@ -261,13 +261,7 @@ class RedirectService:
             self._settings.cache_ttl_jitter_ratio,
         )
         try:
-            setter = getattr(self._cache_repo, "set_sentinel", None)
-            if setter is not None:
-                await setter(short_code, EXPIRED_410_SENTINEL, ttl_ms)
-            else:
-                await self._cache_repo.set_negative_if_absent(
-                    short_code, EXPIRED_410_SENTINEL, ttl_ms
-                )
+            await self._cache_repo.set_sentinel(short_code, EXPIRED_410_SENTINEL, ttl_ms)
         except (RedisError, ServiceUnavailableError) as exc:
             logger.warning("redis_cache_bypass", short_code=short_code, error=str(exc))
 
