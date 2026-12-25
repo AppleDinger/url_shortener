@@ -31,6 +31,10 @@ def url_lock_key(short_code: str) -> str:
     return f"lock:url:{short_code}"
 
 
+def _ensure_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
 def compute_cache_ttl_ms(
     base_seconds: int,
     jitter_ratio: float,
@@ -43,8 +47,8 @@ def compute_cache_ttl_ms(
     jittered_ms = max(100, base_ms + jitter_ms)
 
     if expires_at is not None:
-        current_now = now or datetime.now(UTC)
-        remaining_ms = int((expires_at - current_now).total_seconds() * 1000)
+        current_now = _ensure_utc(now) if now is not None else datetime.now(UTC)
+        remaining_ms = int((_ensure_utc(expires_at) - current_now).total_seconds() * 1000)
         if remaining_ms <= 0:
             return 0
         return max(1, min(jittered_ms, remaining_ms))

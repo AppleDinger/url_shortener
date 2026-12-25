@@ -77,6 +77,44 @@ def test_compute_cache_ttl_ms_caps_to_expires_at_and_never_non_positive() -> Non
     assert one_ms == 1
 
 
+def test_compute_cache_ttl_ms_normalizes_naive_datetimes_to_utc() -> None:
+    naive_now = datetime(2026, 12, 25, 12, 0, 0)
+    aware_now = datetime(2026, 12, 25, 12, 0, 0, tzinfo=UTC)
+
+    # Naive expires_at + aware now
+    assert (
+        compute_cache_ttl_ms(
+            base_seconds=3600,
+            jitter_ratio=0.0,
+            expires_at=naive_now + timedelta(milliseconds=250),
+            now=aware_now,
+        )
+        == 250
+    )
+
+    # Aware expires_at + naive now
+    assert (
+        compute_cache_ttl_ms(
+            base_seconds=3600,
+            jitter_ratio=0.0,
+            expires_at=aware_now + timedelta(milliseconds=250),
+            now=naive_now,
+        )
+        == 250
+    )
+
+    # Both naive (already expired -> 0)
+    assert (
+        compute_cache_ttl_ms(
+            base_seconds=3600,
+            jitter_ratio=0.0,
+            expires_at=naive_now - timedelta(seconds=1),
+            now=naive_now,
+        )
+        == 0
+    )
+
+
 async def test_set_positive_url_and_get_url_entry_roundtrip() -> None:
     redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
     repo = RedisCacheRepository(redis_client, RedisScripts(redis_client))
