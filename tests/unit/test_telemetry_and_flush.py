@@ -267,6 +267,52 @@ async def test_drain_inflight_skips_when_distributed_lock_held() -> None:
     assert rec.cache_hits == 1
 
 
+async def test_restarted_worker_preserves_and_drains_orphaned_inflight_keys() -> None:
+    redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    scripts = RedisScripts(redis_client)
+    telemetry = RedisTelemetryRepository(redis_client, scripts)
+    url_repo = InMemoryUrlRepository()
+    await _seed_url(url_repo, 1, "orph1")
+
+    cfg = _make_settings(replica_id="api-restart-1")
+    worker_1 = ClickFlushWorker(telemetry, url_repo, cfg)
+
+    # Simulate pre-restart flush failure leaving orphaned inflight keys from worker_1.
+    await telemetry.record_redirect("orph1", "HIT", 1700000100.0)
+    await telemetry.record_redirect("orph1", "MISS", 1700000200.0)
+    orig_flush = url_repo.flush_stats_batch
+    url_repo.flush_stats_batch = AsyncMock(  # type: ignore[method-assign]
+        side_effect=ServiceUnavailableError("pg outage before crash")
+    )
+    with pytest.raises(ServiceUnavailableError):
+        await worker_1.flush_once()
+
+    # Also simulate a legacy seq=1 orphaned key that could collide with _seq=1 on restart.
+    legacy_orphan = inflight_key_for("clicks", "api-restart-1", 1)
+    await redis_client.hset(legacy_orphan, "orph1", "1")
+    await redis_client.sadd(INFLIGHT_KEYS_SET, legacy_orphan)
+
+    # Direct swap_pending RENAMENX must refuse to overwrite an existing inflight key.
+    await redis_client.hset(CLICKS_PENDING_KEY, "orph1", "1")
+    assert await scripts.swap_pending(CLICKS_PENDING_KEY, legacy_orphan, INFLIGHT_KEYS_SET) is False
+    assert await redis_client.hget(legacy_orphan, "orph1") == "1"
+    await redis_client.delete(CLICKS_PENDING_KEY)
+
+    # Restarted worker has the same replica_id and fresh _seq=0, but never overwrites orphans.
+    url_repo.flush_stats_batch = orig_flush  # type: ignore[method-assign]
+    worker_2 = ClickFlushWorker(telemetry, url_repo, cfg)
+    await telemetry.record_redirect("orph1", "HIT", 1700000300.0)
+    await telemetry.record_redirect("orph1", "HIT", 1700000400.0)
+    await worker_2.flush_once()
+
+    rec = await url_repo.get_by_short_code("orph1")
+    assert rec is not None
+    assert rec.click_count == 5
+    assert rec.cache_hits == 3
+    assert rec.cache_misses == 1
+    assert await redis_client.smembers(INFLIGHT_KEYS_SET) == set()
+
+
 async def test_postgres_flush_stats_batch_sorts_and_maps_transient_errors() -> None:
     conn = AsyncMock()
     conn.execute = AsyncMock(return_value="UPDATE 2")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from contextlib import suppress
 
 from app.core.config import Settings
@@ -24,6 +25,7 @@ class ClickFlushWorker:
         self._telemetry_repo = telemetry_repo
         self._url_repo = url_repo
         self._replica_id = settings.replica_id
+        self._worker_id = f"{settings.replica_id}:{uuid.uuid4().hex[:12]}"
         self._interval_seconds = settings.click_flush_interval_seconds
         self._batch_size = settings.click_flush_batch_size
         self._timeout_seconds = settings.click_flush_timeout_seconds
@@ -47,7 +49,7 @@ class ClickFlushWorker:
         async with self._flush_lock:
             self._seq += 1
             seq = self._seq
-            await self._telemetry_repo.swap_all_pending(self._replica_id, seq)
+            await self._telemetry_repo.swap_all_pending(self._worker_id, seq)
             return await self._telemetry_repo.drain_inflight(
                 self._url_repo.flush_stats_batch,
                 batch_size=self._batch_size,

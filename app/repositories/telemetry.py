@@ -22,6 +22,7 @@ HITS_PENDING_KEY = "{stats}:hits:pending"
 MISSES_PENDING_KEY = "{stats}:misses:pending"
 LAST_ACCESS_PENDING_KEY = "{stats}:last_access:pending"
 INFLIGHT_KEYS_SET = "{stats}:inflight_keys"
+INFLIGHT_SEQ_KEY = "{stats}:flush_seq"
 FLUSH_LOCK_KEY = "lock:stats:flush"
 
 _PENDING_KEYS_BY_KIND: tuple[tuple[str, str], ...] = (
@@ -33,7 +34,7 @@ _PENDING_KEYS_BY_KIND: tuple[tuple[str, str], ...] = (
 _VALID_KINDS = frozenset(kind for kind, _ in _PENDING_KEYS_BY_KIND)
 
 
-def inflight_key_for(kind: str, replica_id: str, seq: int) -> str:
+def inflight_key_for(kind: str, replica_id: str, seq: int | str) -> str:
     """Return the cluster-hash-tagged inflight hash key for a kind/replica/seq."""
     return f"{{stats}}:{kind}:inflight:{replica_id}:{seq}"
 
@@ -82,18 +83,25 @@ class RedisTelemetryRepository:
         except (RedisError, ServiceUnavailableError) as exc:
             logger.warning("telemetry_record_failed", short_code=short_code, error=str(exc))
 
-    async def swap_all_pending(self, replica_id: str, seq: int) -> list[str]:
-        """Atomically rotate all non-empty pending hashes into inflight keys."""
+    async def swap_all_pending(self, replica_id: str, seq: int | None = None) -> list[str]:
+        """Atomically rotate all non-empty pending hashes into non-colliding inflight keys."""
         rotated: list[str] = []
+        tag = f"{replica_id}:{seq}" if seq is not None else replica_id
         for kind, pending_key in _PENDING_KEYS_BY_KIND:
-            inflight_key = inflight_key_for(kind, replica_id, seq)
-            swapped = await self._scripts.swap_pending(
-                pending_key,
-                inflight_key,
-                INFLIGHT_KEYS_SET,
-            )
-            if swapped:
-                rotated.append(inflight_key)
+            try:
+                while await self._redis.exists(pending_key):
+                    flush_seq = await self._redis.incr(INFLIGHT_SEQ_KEY)
+                    inflight_key = inflight_key_for(kind, tag, flush_seq)
+                    swapped = await self._scripts.swap_pending(
+                        pending_key,
+                        inflight_key,
+                        INFLIGHT_KEYS_SET,
+                    )
+                    if swapped:
+                        rotated.append(inflight_key)
+                        break
+            except RedisError as exc:
+                raise ServiceUnavailableError("Telemetry store is unavailable") from exc
         return rotated
 
     async def read_inflight_and_pending_counts(self, short_code: str) -> PendingTelemetry:

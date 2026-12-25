@@ -53,12 +53,13 @@ end
 return 0
 """
 
-# Atomically rotate a pending telemetry hash to an inflight key and register it.
+# Atomically rotate a pending telemetry hash to an inflight key without overwriting existing keys.
 SWAP_PENDING_LUA = """
 if redis.call("EXISTS", KEYS[1]) == 1 then
-    redis.call("RENAME", KEYS[1], KEYS[2])
-    redis.call("SADD", KEYS[3], KEYS[2])
-    return 1
+    if redis.call("RENAMENX", KEYS[1], KEYS[2]) == 1 then
+        redis.call("SADD", KEYS[3], KEYS[2])
+        return 1
+    end
 end
 return 0
 """
