@@ -420,3 +420,39 @@ async def test_fixed_routes_not_shadowed_by_catch_all_redirect() -> None:
         assert "/{short_code}" in schema["paths"]
         assert "/api/v1/shorten" in schema["paths"]
         assert "/healthz" in schema["paths"]
+
+
+async def test_redirect_percent_encodes_non_ascii_location_header() -> None:
+    app, _, _, _ = _build_test_app()
+    cases = [
+        (
+            "unicode-jp",
+            "https://example.com/日本語?q=東京#top",
+            "https://example.com/%E6%97%A5%E6%9C%AC%E8%AA%9E?q=%E6%9D%B1%E4%BA%AC#top",
+        ),
+        (
+            "unicode-latin1",
+            "https://example.com/café",
+            "https://example.com/caf%C3%A9",
+        ),
+    ]
+
+    async with (
+        LifespanManager(app) as manager,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=manager.app),
+            base_url="http://test",
+            follow_redirects=False,
+        ) as client,
+    ):
+        for alias, target, expected_location in cases:
+            created = await client.post(
+                "/api/v1/shorten",
+                json={"long_url": target, "custom_alias": alias},
+            )
+            assert created.status_code == 201
+
+            resp = await client.get(f"/{alias}")
+            assert resp.status_code == 302
+            assert resp.headers["Location"] == expected_location
+            assert resp.headers["X-Cache"] == "HIT"

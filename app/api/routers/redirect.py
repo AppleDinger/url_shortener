@@ -6,6 +6,7 @@ from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import RedirectResponse
 
 from app.api.dependencies import get_redirect_service
 from app.domain.exceptions import DomainError
@@ -33,10 +34,10 @@ async def redirect_short_url(
 
     request.state.cache_status = result.cache_status
     structlog.contextvars.bind_contextvars(cache_status=result.cache_status)
-    return Response(
+    return RedirectResponse(
+        url=result.long_url,
         status_code=result.status_code,
         headers={
-            "Location": result.long_url,
             "Cache-Control": result.cache_control,
             "X-Cache": result.cache_status,
         },
