@@ -37,7 +37,12 @@ async def _ok() -> bool:
 
 
 def _build_test_app():
-    app = create_app(make_settings(replica_id="api-err-1"), pg_probe=_ok, redis_probe=_ok)
+    app = create_app(
+        make_settings(replica_id="api-err-1"),
+        pg_probe=_ok,
+        redis_probe=_ok,
+        init_dependencies=False,
+    )
     router = APIRouter()
 
     @router.post("/validate")

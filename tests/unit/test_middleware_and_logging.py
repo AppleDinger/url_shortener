@@ -29,7 +29,12 @@ def _parse_json_lines(stdout: str) -> list[dict]:
 
 
 async def test_valid_request_id_echoed_and_logged(capsys: pytest.CaptureFixture[str]) -> None:
-    app = create_app(make_settings(replica_id="api-2"), pg_probe=_ok, redis_probe=_ok)
+    app = create_app(
+        make_settings(replica_id="api-2"),
+        pg_probe=_ok,
+        redis_probe=_ok,
+        init_dependencies=False,
+    )
     observed: dict[str, object] = {}
 
     @app.get("/probe")

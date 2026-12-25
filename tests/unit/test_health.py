@@ -32,7 +32,12 @@ async def _hang() -> bool:
 
 
 async def test_healthz_ok_when_both_probes_succeed() -> None:
-    app = create_app(make_settings(), pg_probe=_ok, redis_probe=_ok)
+    app = create_app(
+        make_settings(),
+        pg_probe=_ok,
+        redis_probe=_ok,
+        init_dependencies=False,
+    )
     async with LifespanManager(app):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp = await client.get("/healthz")
@@ -60,7 +65,12 @@ async def test_healthz_503_on_dependency_failure_without_leaking_secrets(
     redis_probe,
     expected_checks: dict[str, str],
 ) -> None:
-    app = create_app(make_settings(), pg_probe=pg_probe, redis_probe=redis_probe)
+    app = create_app(
+        make_settings(),
+        pg_probe=pg_probe,
+        redis_probe=redis_probe,
+        init_dependencies=False,
+    )
     async with LifespanManager(app):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp = await client.get("/healthz")
@@ -84,6 +94,7 @@ async def test_healthz_503_on_timeout_without_hanging() -> None:
         make_settings(health_check_timeout_seconds=0.05),
         pg_probe=_hang,
         redis_probe=_ok,
+        init_dependencies=False,
     )
     async with LifespanManager(app):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -94,7 +105,12 @@ async def test_healthz_503_on_timeout_without_hanging() -> None:
 
 
 async def test_healthz_503_when_shutting_down() -> None:
-    app = create_app(make_settings(), pg_probe=_ok, redis_probe=_ok)
+    app = create_app(
+        make_settings(),
+        pg_probe=_ok,
+        redis_probe=_ok,
+        init_dependencies=False,
+    )
     async with LifespanManager(app):
         app.state.shutting_down = True
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
