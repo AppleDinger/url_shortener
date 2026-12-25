@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     lock_wait_attempts: int = Field(default=4, ge=0)
     lock_wait_sleep_ms: int = Field(default=25, ge=1)
 
+    click_flush_interval_seconds: float = Field(default=5.0, gt=0)
+    click_flush_batch_size: int = Field(default=500, ge=1)
+    click_flush_timeout_seconds: float = Field(default=10.0, gt=0)
+
     log_level: str = "INFO"
 
     @field_validator("redirect_status_code")

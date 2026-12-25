@@ -33,3 +33,13 @@ class UrlRecord:
     cache_hits: int = 0
     cache_misses: int = 0
     last_accessed_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PendingTelemetry:
+    """Aggregated pending and inflight Redis click/cache telemetry deltas."""
+
+    clicks: int = 0
+    hits: int = 0
+    misses: int = 0
+    last_accessed_at: datetime | None = None

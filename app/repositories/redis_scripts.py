@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from redis.asyncio import Redis
 from redis.exceptions import RedisError, ResponseError
 
@@ -51,15 +53,59 @@ end
 return 0
 """
 
+# Atomically rotate a pending telemetry hash to an inflight key and register it.
+SWAP_PENDING_LUA = """
+if redis.call("EXISTS", KEYS[1]) == 1 then
+    redis.call("RENAME", KEYS[1], KEYS[2])
+    redis.call("SADD", KEYS[3], KEYS[2])
+    return 1
+end
+return 0
+"""
+
+# Monotonically store the maximum Unix timestamp per short_code without setting any TTL.
+HSET_MAX_LUA = """
+local cur = redis.call("HGET", KEYS[1], ARGV[1])
+local next_val = tonumber(ARGV[2])
+if next_val == nil then
+    return 0
+end
+local cur_val = cur and tonumber(cur) or nil
+if not cur_val or next_val > cur_val then
+    redis.call("HSET", KEYS[1], ARGV[1], ARGV[2])
+    return 1
+end
+return 0
+"""
+
 
 class RedisScripts:
     """Registers and executes atomic Redis Lua scripts via EVALSHA."""
 
     def __init__(self, redis: Redis) -> None:
+        self._redis = redis
         self._alloc_block = redis.register_script(ALLOC_BLOCK_LUA)
         self._seed_floor = redis.register_script(SEED_FLOOR_LUA)
         self._set_negative_if_absent = redis.register_script(SET_NEGATIVE_IF_ABSENT_LUA)
         self._unlock_if_match = redis.register_script(UNLOCK_IF_MATCH_LUA)
+        self._swap_pending = redis.register_script(SWAP_PENDING_LUA)
+        self._hset_max = redis.register_script(HSET_MAX_LUA)
+
+    async def ensure_loaded(self) -> None:
+        """Load all registered Lua scripts into Redis and refresh cached SHAs."""
+        scripts = (
+            self._alloc_block,
+            self._seed_floor,
+            self._set_negative_if_absent,
+            self._unlock_if_match,
+            self._swap_pending,
+            self._hset_max,
+        )
+        try:
+            for script in scripts:
+                script.sha = await self._redis.script_load(script.script)
+        except RedisError as exc:
+            raise ServiceUnavailableError("Cache store is unavailable") from exc
 
     async def alloc_block(self, key: str, block_size: int, min_valid: int) -> tuple[int, int]:
         """Atomically reserve a block of IDs, or return (0, 0) if unseeded."""
@@ -97,4 +143,37 @@ class RedisScripts:
             result = await self._unlock_if_match(keys=[key], args=[token])
         except RedisError as exc:
             raise ServiceUnavailableError("Cache store is unavailable") from exc
+        return bool(int(result))
+
+    async def swap_pending(
+        self,
+        pending_key: str,
+        inflight_key: str,
+        inflight_set_key: str,
+    ) -> bool:
+        """Atomically rename pending_key to inflight_key and add it to inflight_set_key."""
+        try:
+            result = await self._swap_pending(
+                keys=[pending_key, inflight_key, inflight_set_key],
+            )
+        except RedisError as exc:
+            raise ServiceUnavailableError("Telemetry store is unavailable") from exc
+        return bool(int(result))
+
+    async def hset_max(
+        self,
+        key: str,
+        field: str,
+        value: float | str,
+        *,
+        client: Any = None,
+    ) -> bool:
+        """Set hash field to value only if larger than the existing numeric value."""
+        try:
+            if client is not None:
+                await self._hset_max(keys=[key], args=[field, str(value)], client=client)
+                return True
+            result = await self._hset_max(keys=[key], args=[field, str(value)])
+        except RedisError as exc:
+            raise ServiceUnavailableError("Telemetry store is unavailable") from exc
         return bool(int(result))

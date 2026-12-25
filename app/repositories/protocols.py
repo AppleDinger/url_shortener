@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from typing import Protocol
 
-from app.domain.models import CacheLookupResult, UrlRecord
+from app.domain.models import CacheLookupResult, PendingTelemetry, UrlRecord
 
 
 class UrlRepository(Protocol):
@@ -29,6 +30,29 @@ class UrlRepository(Protocol):
     async def advance_allocator_hwm(self, allocated_hi: int) -> int: ...
 
     async def bootstrap_allocator_hwm(self, recovery_margin: int) -> int: ...
+
+    async def flush_stats_batch(
+        self,
+        items: Sequence[tuple[str, int, int, int, datetime | None]],
+    ) -> int: ...
+
+
+class TelemetryRepository(Protocol):
+    """Redis telemetry buffer and inflight flush contract."""
+
+    async def record_redirect(self, short_code: str, cache_status: str, now_ts: float) -> None: ...
+
+    async def swap_all_pending(self, replica_id: str, seq: int) -> list[str]: ...
+
+    async def read_inflight_and_pending_counts(self, short_code: str) -> PendingTelemetry: ...
+
+    async def drain_inflight(
+        self,
+        pg_flush_fn: Callable[
+            [Sequence[tuple[str, int, int, int, datetime | None]]], Awaitable[int]
+        ],
+        batch_size: int = 500,
+    ) -> int: ...
 
 
 class IdSequenceStore(Protocol):

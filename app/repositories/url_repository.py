@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 
 import asyncpg
@@ -67,6 +68,27 @@ SELECT GREATEST(
     COALESCE((SELECT MAX(id) FROM urls WHERE id >= $1), $2),
     COALESCE((SELECT last_allocated_id FROM id_allocator_state WHERE name = 'url_id'), $2)
 )
+"""
+
+_FLUSH_STATS_BATCH_SQL = """
+UPDATE urls AS u
+SET
+    click_count = u.click_count + d.clicks,
+    cache_hits = u.cache_hits + d.hits,
+    cache_misses = u.cache_misses + d.misses,
+    last_accessed_at = CASE
+        WHEN d.last_access IS NULL THEN u.last_accessed_at
+        WHEN u.last_accessed_at IS NULL THEN d.last_access
+        ELSE GREATEST(u.last_accessed_at, d.last_access)
+    END
+FROM unnest(
+    $1::text[],
+    $2::bigint[],
+    $3::bigint[],
+    $4::bigint[],
+    $5::timestamptz[]
+) AS d(short_code, clicks, hits, misses, last_access)
+WHERE u.short_code = d.short_code
 """
 
 
@@ -161,3 +183,31 @@ class PostgresUrlRepository:
                 return int(updated)
         except _TRANSIENT_PG_ERRORS as exc:
             raise ServiceUnavailableError("URL persistence store is unavailable") from exc
+
+    async def flush_stats_batch(
+        self,
+        items: Sequence[tuple[str, int, int, int, datetime | None]],
+    ) -> int:
+        if not items:
+            return 0
+        sorted_items = sorted(items, key=lambda item: item[0])
+        short_codes = [item[0] for item in sorted_items]
+        clicks = [item[1] for item in sorted_items]
+        hits = [item[2] for item in sorted_items]
+        misses = [item[3] for item in sorted_items]
+        last_accesses = [item[4] for item in sorted_items]
+        try:
+            async with self._pool.acquire() as conn, conn.transaction():
+                status = await conn.execute(
+                    _FLUSH_STATS_BATCH_SQL,
+                    short_codes,
+                    clicks,
+                    hits,
+                    misses,
+                    last_accesses,
+                )
+        except _TRANSIENT_PG_ERRORS as exc:
+            raise ServiceUnavailableError("URL persistence store is unavailable") from exc
+        if status and status.startswith("UPDATE "):
+            return int(status.split()[1])
+        return len(sorted_items)
