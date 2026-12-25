@@ -22,6 +22,13 @@ from app.domain.exceptions import (
 from app.domain.models import EXPIRED_410_SENTINEL, NEGATIVE_404_SENTINEL, UrlRecord
 from app.repositories.cache import RedisCacheRepository, url_cache_key, url_lock_key
 from app.repositories.redis_scripts import RedisScripts
+from app.repositories.telemetry import (
+    CLICKS_PENDING_KEY,
+    HITS_PENDING_KEY,
+    LAST_ACCESS_PENDING_KEY,
+    MISSES_PENDING_KEY,
+    RedisTelemetryRepository,
+)
 from app.services.id_allocator import HiLoIdAllocator
 from app.services.redirect_service import RedirectService
 from app.services.url_service import UrlService
@@ -358,3 +365,112 @@ async def test_pg_unavailable_is_not_swallowed_by_redis_bypass() -> None:
 
     with pytest.raises(ServiceUnavailableError):
         await service.resolve_redirect("pgdown1")
+
+
+async def test_redirect_telemetry_records_only_active_redirects_and_never_404_or_410() -> None:
+    cfg = _make_settings()
+    url_repo = InMemoryUrlRepository()
+    redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    scripts = RedisScripts(redis_client)
+    cache_repo = RedisCacheRepository(redis_client, scripts)
+    telemetry_repo = RedisTelemetryRepository(redis_client, scripts)
+    service = RedirectService(url_repo, cache_repo, cfg, telemetry_repo=telemetry_repo)
+
+    now = datetime.now(UTC)
+    await url_repo.insert_url(
+        id=1,
+        short_code="act1",
+        long_url="https://example.com/act1",
+        is_custom_alias=True,
+        created_at=now,
+        expires_at=None,
+    )
+    await url_repo.insert_url(
+        id=2,
+        short_code="exp410",
+        long_url="https://example.com/exp410",
+        is_custom_alias=True,
+        created_at=now - timedelta(minutes=10),
+        expires_at=now - timedelta(seconds=5),
+    )
+
+    # MISS then HIT on active link
+    miss_res = await service.resolve_redirect("act1")
+    assert miss_res.cache_status == "MISS"
+    hit_res = await service.resolve_redirect("act1", redirect_override=301)
+    assert hit_res.cache_status == "HIT"
+
+    # BYPASS when cache_repo is None still counts as miss
+    bypass_service = RedirectService(url_repo, None, cfg, telemetry_repo=telemetry_repo)
+    bypass_res = await bypass_service.resolve_redirect("act1")
+    assert bypass_res.cache_status == "BYPASS"
+
+    assert await redis_client.hget(CLICKS_PENDING_KEY, "act1") == "3"
+    assert await redis_client.hget(HITS_PENDING_KEY, "act1") == "1"
+    assert await redis_client.hget(MISSES_PENDING_KEY, "act1") == "2"
+    assert await redis_client.hget(LAST_ACCESS_PENDING_KEY, "act1") is not None
+
+    # 404 (invalid slug, PG miss, NEG-HIT) and 410 (PG expired, EXPIRED-HIT, cache expired-in-app)
+    with pytest.raises(NotFoundError):
+        await service.resolve_redirect("bad!slug")
+    with pytest.raises(NotFoundError):
+        await service.resolve_redirect("missing404")
+    with pytest.raises(NotFoundError):
+        await service.resolve_redirect("missing404")
+
+    with pytest.raises(UrlGoneError):
+        await service.resolve_redirect("exp410")
+    with pytest.raises(UrlGoneError):
+        await service.resolve_redirect("exp410")
+
+    await cache_repo.set_positive_url(
+        "expcache",
+        "https://example.com/expcache",
+        now - timedelta(seconds=1),
+        ttl_ms=60_000,
+    )
+    with pytest.raises(UrlGoneError):
+        await service.resolve_redirect("expcache")
+
+    for forbidden_code in ("bad!slug", "missing404", "exp410", "expcache"):
+        assert await redis_client.hget(CLICKS_PENDING_KEY, forbidden_code) is None
+        assert await redis_client.hget(HITS_PENDING_KEY, forbidden_code) is None
+        assert await redis_client.hget(MISSES_PENDING_KEY, forbidden_code) is None
+        assert await redis_client.hget(LAST_ACCESS_PENDING_KEY, forbidden_code) is None
+
+
+async def test_redirect_succeeds_when_telemetry_write_fails(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging("INFO")
+    cfg = _make_settings()
+    url_repo = InMemoryUrlRepository()
+    now = datetime.now(UTC)
+    await url_repo.insert_url(
+        id=1,
+        short_code="telerr1",
+        long_url="https://example.com/telerr1",
+        is_custom_alias=True,
+        created_at=now,
+        expires_at=None,
+    )
+
+    redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    scripts = RedisScripts(redis_client)
+    telemetry_repo = RedisTelemetryRepository(redis_client, scripts)
+    # Break telemetry pipeline while keeping url_repo working
+    from unittest.mock import MagicMock
+
+    broken_pipe = redis_client.pipeline(transaction=False)
+    broken_pipe.execute = AsyncMock(side_effect=RedisConnectionError("telemetry down"))  # type: ignore[method-assign]
+    redis_client.pipeline = MagicMock(return_value=broken_pipe)  # type: ignore[method-assign]
+
+    service = RedirectService(url_repo, None, cfg, telemetry_repo=telemetry_repo)
+    result = await service.resolve_redirect("telerr1")
+    assert result.status_code == 302
+    assert result.long_url == "https://example.com/telerr1"
+
+    logs = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")
+    ]
+    assert any(entry.get("event") == "telemetry_record_failed" for entry in logs)
