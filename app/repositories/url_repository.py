@@ -7,8 +7,19 @@ from datetime import datetime
 import asyncpg
 
 from app.domain.base62 import FIRST_AUTO_ID, MAX_CUSTOM_ID
-from app.domain.exceptions import PrimaryKeyCollisionError, ShortCodeCollisionError
+from app.domain.exceptions import (
+    PrimaryKeyCollisionError,
+    ServiceUnavailableError,
+    ShortCodeCollisionError,
+)
 from app.domain.models import UrlRecord
+
+_TRANSIENT_PG_ERRORS = (
+    asyncpg.PostgresConnectionError,
+    asyncpg.InterfaceError,
+    TimeoutError,
+    OSError,
+)
 
 _INSERT_URL_SQL = """
 INSERT INTO urls (id, short_code, long_url, is_custom_alias, created_at, expires_at)
@@ -65,7 +76,10 @@ class PostgresUrlRepository:
         self._pool = pool
 
     async def next_custom_id(self) -> int:
-        val = await self._pool.fetchval("SELECT nextval('custom_url_id_seq')")
+        try:
+            val = await self._pool.fetchval("SELECT nextval('custom_url_id_seq')")
+        except _TRANSIENT_PG_ERRORS as exc:
+            raise ServiceUnavailableError("URL persistence store is unavailable") from exc
         if val is None:
             raise RuntimeError("custom_url_id_seq returned None")
         return int(val)
@@ -96,21 +110,29 @@ class PostgresUrlRepository:
             if exc.constraint_name == "uq_urls_short_code":
                 raise ShortCodeCollisionError(short_code) from exc
             raise
+        except _TRANSIENT_PG_ERRORS as exc:
+            raise ServiceUnavailableError("URL persistence store is unavailable") from exc
 
         if row is None:
             raise RuntimeError("INSERT INTO urls RETURNING returned None")
         return _row_to_url_record(row)
 
     async def advance_allocator_hwm(self, allocated_hi: int) -> int:
-        val = await self._pool.fetchval(_UPSERT_HWM_SQL, allocated_hi)
+        try:
+            val = await self._pool.fetchval(_UPSERT_HWM_SQL, allocated_hi)
+        except _TRANSIENT_PG_ERRORS as exc:
+            raise ServiceUnavailableError("URL persistence store is unavailable") from exc
         if val is None:
             raise RuntimeError("advance_allocator_hwm returned None")
         return int(val)
 
     async def bootstrap_allocator_hwm(self, recovery_margin: int) -> int:
-        async with self._pool.acquire() as conn, conn.transaction():
-            await conn.execute("SELECT pg_advisory_xact_lock(hashtext('url_id_bootstrap'))")
-            current_hwm = await conn.fetchval(_SELECT_HWM_SQL, FIRST_AUTO_ID, MAX_CUSTOM_ID)
-            safe_floor = int(current_hwm) + recovery_margin
-            updated = await conn.fetchval(_UPSERT_HWM_SQL, safe_floor)
-            return int(updated)
+        try:
+            async with self._pool.acquire() as conn, conn.transaction():
+                await conn.execute("SELECT pg_advisory_xact_lock(hashtext('url_id_bootstrap'))")
+                current_hwm = await conn.fetchval(_SELECT_HWM_SQL, FIRST_AUTO_ID, MAX_CUSTOM_ID)
+                safe_floor = int(current_hwm) + recovery_margin
+                updated = await conn.fetchval(_UPSERT_HWM_SQL, safe_floor)
+                return int(updated)
+        except _TRANSIENT_PG_ERRORS as exc:
+            raise ServiceUnavailableError("URL persistence store is unavailable") from exc

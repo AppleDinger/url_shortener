@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from unittest.mock import AsyncMock
 
+import asyncpg
 import fakeredis.aioredis
 import httpx
 import pytest
 from asgi_lifespan import LifespanManager
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app.core.config import Settings
 from app.main import app as default_app
 from app.main import create_app
 from app.repositories.cache import RedisCacheRepository
 from app.repositories.redis_scripts import RedisScripts
+from app.repositories.url_repository import PostgresUrlRepository
 from tests.fakes import InMemoryUrlRepository
 
 
@@ -256,3 +260,102 @@ async def test_healthz_degraded_returns_503() -> None:
         assert body["error"] == "service_unavailable"
         assert body["status"] == "degraded"
         assert body["checks"] == {"postgres": "error", "redis": "ok"}
+
+
+async def test_shorten_redis_transient_error_returns_503() -> None:
+    cfg = Settings(
+        replica_id="api-test-1",
+        base_url="http://localhost:8080",
+        id_block_size=10,
+        id_recovery_margin=100,
+    )
+    url_repo = InMemoryUrlRepository()
+    redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    scripts = RedisScripts(redis_client)
+    scripts._alloc_block = AsyncMock(side_effect=RedisConnectionError("redis unreachable"))
+    cache_repo = RedisCacheRepository(redis_client, scripts)
+
+    async def healthy_probe() -> bool:
+        return True
+
+    app = create_app(
+        cfg,
+        url_repo=url_repo,
+        cache_repo=cache_repo,
+        pg_probe=healthy_probe,
+        redis_probe=healthy_probe,
+    )
+
+    async with (
+        LifespanManager(app) as manager,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=manager.app),
+            base_url="http://test",
+        ) as client,
+    ):
+        resp = await client.post(
+            "/api/v1/shorten",
+            json={"long_url": "https://example.com/redis-down"},
+        )
+
+    assert resp.status_code == 503
+    _assert_no_ratelimit_or_problem_json(resp)
+    body = resp.json()
+    assert body["error"] == "service_unavailable"
+    assert "detail" in body
+
+
+@pytest.mark.parametrize(
+    "pg_exc",
+    [
+        asyncpg.PostgresConnectionError("connection refused"),
+        asyncpg.InterfaceError("connection is closed"),
+        TimeoutError("query timed out"),
+        OSError("network unreachable"),
+    ],
+)
+async def test_shorten_postgres_transient_error_returns_503(pg_exc: Exception) -> None:
+    cfg = Settings(
+        replica_id="api-test-1",
+        base_url="http://localhost:8080",
+        id_block_size=10,
+        id_recovery_margin=100,
+    )
+
+    class _FailingPool:
+        fetchval = AsyncMock(side_effect=pg_exc)
+        fetchrow = AsyncMock(side_effect=pg_exc)
+
+    url_repo = PostgresUrlRepository(_FailingPool())  # type: ignore[arg-type]
+    redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    scripts = RedisScripts(redis_client)
+    cache_repo = RedisCacheRepository(redis_client, scripts)
+
+    async def healthy_probe() -> bool:
+        return True
+
+    app = create_app(
+        cfg,
+        url_repo=url_repo,
+        cache_repo=cache_repo,
+        pg_probe=healthy_probe,
+        redis_probe=healthy_probe,
+    )
+
+    async with (
+        LifespanManager(app) as manager,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=manager.app),
+            base_url="http://test",
+        ) as client,
+    ):
+        resp = await client.post(
+            "/api/v1/shorten",
+            json={"long_url": "https://example.com/pg-down", "custom_alias": "pg-down-alias"},
+        )
+
+    assert resp.status_code == 503
+    _assert_no_ratelimit_or_problem_json(resp)
+    body = resp.json()
+    assert body["error"] == "service_unavailable"
+    assert "detail" in body

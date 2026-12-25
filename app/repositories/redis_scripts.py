@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from redis.asyncio import Redis
-from redis.exceptions import ResponseError
+from redis.exceptions import RedisError, ResponseError
 
 from app.domain.exceptions import ServiceUnavailableError
 
@@ -52,9 +52,14 @@ class RedisScripts:
                     "Allocated ID block exceeds valid BIGINT bounds"
                 ) from exc
             raise
+        except RedisError as exc:
+            raise ServiceUnavailableError("ID allocator sequence store is unavailable") from exc
         return int(result[0]), int(result[1])
 
     async def seed_floor(self, key: str, safe_floor: int) -> int:
         """Advance key to at least safe_floor and return the resulting value."""
-        result = await self._seed_floor(keys=[key], args=[safe_floor])
+        try:
+            result = await self._seed_floor(keys=[key], args=[safe_floor])
+        except RedisError as exc:
+            raise ServiceUnavailableError("ID allocator sequence store is unavailable") from exc
         return int(result)
