@@ -17,16 +17,16 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Redirection & Error Contract
 
-- [ ] **REDR-01**: Caller requesting `GET /{short_code}` receives the configured default `302 Found` (`Cache-Control: private, no-store`), overridable with `?redirect=301|302` (`301` sets `Cache-Control: public, max-age=...` capped to remaining TTL and `REDIRECT_301_MAX_AGE`)
-- [ ] **REDR-02**: Missing short codes return `404 Not Found` (`Cache-Control: no-store`) and expired links return `410 Gone` without recycling slugs, with the catch-all route registered after fixed routes and `redirect_slashes=False`
+- [x] **REDR-01**: Caller requesting `GET /{short_code}` receives the configured default `302 Found` (`Cache-Control: private, no-store`), overridable with `?redirect=301|302` (`301` sets `Cache-Control: public, max-age=...` capped to remaining TTL and `REDIRECT_301_MAX_AGE`)
+- [x] **REDR-02**: Missing short codes return `404 Not Found` (`Cache-Control: no-store`) and expired links return `410 Gone` without recycling slugs, with the catch-all route registered after fixed routes and `redirect_slashes=False`
 - [x] **REDR-03**: All `4xx`/`5xx` API errors return consistent plain JSON payloads (`{"error", "detail", "request_id"}`) with standard HTTP status codes
 
 ### Caching & Stampede Protection
 
-- [ ] **CACH-01**: Redirect lookups use Redis Cache-Aside (`url:{code}`) with millisecond `PX` TTLs capped to remaining `expires_at` plus jitter, verifying `expires_at` in-app on every cache hit so expired links return `410 Gone`
-- [ ] **CACH-02**: Missing and expired lookups store short-TTL sentinels (`"__404__"` / `"__410__"`) under `url:{code}` to mitigate cache penetration; `POST /api/v1/shorten` atomically overwrites stale `"__404__"` entries and miss-side writes use a Lua guard to prevent negative-cache poisoning races
-- [ ] **CACH-03**: Hot-key cache misses apply simple stampede protection (Redis `SET NX PX` lock with UUID compare-and-delete Lua unlock plus bounded wait/fallback) and jittered TTLs
-- [ ] **CACH-04**: Redirect responses include `X-Cache` (`HIT` | `MISS` | `NEG-HIT` | `EXPIRED-HIT` | `BYPASS`), `X-Replica-ID`, and `X-Request-ID` headers
+- [x] **CACH-01**: Redirect lookups use Redis Cache-Aside (`url:{code}`) with millisecond `PX` TTLs capped to remaining `expires_at` plus jitter, verifying `expires_at` in-app on every cache hit so expired links return `410 Gone`
+- [x] **CACH-02**: Missing and expired lookups store short-TTL sentinels (`"__404__"` / `"__410__"`) under `url:{code}` to mitigate cache penetration; `POST /api/v1/shorten` atomically overwrites stale `"__404__"` entries and miss-side writes use a Lua guard to prevent negative-cache poisoning races
+- [x] **CACH-03**: Hot-key cache misses apply simple stampede protection (Redis `SET NX PX` lock with UUID compare-and-delete Lua unlock plus bounded wait/fallback) and jittered TTLs
+- [x] **CACH-04**: Redirect responses include `X-Cache` (`HIT` | `MISS` | `NEG-HIT` | `EXPIRED-HIT` | `BYPASS`), `X-Replica-ID`, and `X-Request-ID` headers
 
 ### Click Telemetry, Stats & Storage
 
@@ -92,13 +92,13 @@ Which phases cover which requirements. Updated during roadmap creation.
 | SHRT-03 | Phase 1 | Complete |
 | SHRT-04 | Phase 1 | Complete |
 | SHRT-05 | Phase 1 | Complete |
-| REDR-01 | Phase 2 | Pending |
-| REDR-02 | Phase 2 | Pending |
+| REDR-01 | Phase 2 | Complete |
+| REDR-02 | Phase 2 | Complete |
 | REDR-03 | Phase 1 | Complete |
-| CACH-01 | Phase 2 | Pending |
-| CACH-02 | Phase 2 | Pending |
-| CACH-03 | Phase 2 | Pending |
-| CACH-04 | Phase 2 | Pending |
+| CACH-01 | Phase 2 | Complete |
+| CACH-02 | Phase 2 | Complete |
+| CACH-03 | Phase 2 | Complete |
+| CACH-04 | Phase 2 | Complete |
 | STAT-01 | Phase 3 | Pending |
 | STAT-02 | Phase 3 | Pending |
 | STAT-03 | Phase 3 | Pending |

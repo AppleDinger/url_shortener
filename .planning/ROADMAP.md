@@ -13,7 +13,7 @@ Build a production-grade, API-first Bitly-style URL shortener in Python/FastAPI 
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Core Shortening Slice, Schema & Readiness** - Deliver PostgreSQL migrations, `GET /healthz`, structured JSON logs, plain JSON errors, SSRF-safe URL/alias validation, and `POST /api/v1/shorten` with Redis Hi/Lo Base62 IDs and PG recovery. (completed 2026-12-25)
-- [ ] **Phase 2: Redirection, Cache-Aside & Stampede Protection** - Deliver `GET /{short_code}` with default `302` / `?redirect=301|302`, `404`/`410` lifecycle, Cache-Aside with expiry-capped jittered `PX` TTLs, Lua-guarded negative caching, `SET NX PX` stampede locking, and `X-Cache` headers.
+- [x] **Phase 2: Redirection, Cache-Aside & Stampede Protection** - Deliver `GET /{short_code}` with default `302` / `?redirect=301|302`, `404`/`410` lifecycle, Cache-Aside with expiry-capped jittered `PX` TTLs, Lua-guarded negative caching, `SET NX PX` stampede locking, and `X-Cache` headers. (completed 2026-12-25)
 - [ ] **Phase 3: Click Telemetry, Background Flush & Stats API** - Deliver Redis `HINCRBY` click/cache counters, Lua `RENAME` + `HSCAN` background and shutdown flush into PostgreSQL via sorted `unnest` updates, and `GET /api/v1/stats/{short_code}`.
 - [ ] **Phase 4: Rate Limiting, Multi-Replica Stack & Graceful Shutdown** - Deliver single-command `docker compose up --build` (Postgres 18, Redis 8, `migrate`, 3 API replicas, Nginx 1.30), proxy-safe `429` + `Retry-After` rate limiting (fail-open), and clean `SIGTERM` drains.
 - [ ] **Phase 5: End-to-End Verification Suite & System-Design Docs** - Deliver passing `pytest`/`httpx`/`fakeredis`/`ruff` suite, executable `scripts/verify.sh` (`curl -i`), and `docs/SYSTEM_DESIGN.md` + `README.md` quickstart.
@@ -45,7 +45,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. Missing and expired lookups cache short-TTL `"__404__"` / `"__410__"` sentinels under `url:{code}` to mitigate cache penetration; `POST /api/v1/shorten` atomically overwrites stale `"__404__"` entries and miss-side cache writes use a Lua guard so concurrent misses cannot poison newly created links.
   4. Concurrent cache misses on the same hot key are protected by a Redis `SET NX PX` lock with UUID compare-and-delete Lua unlock, bounded wait/fallback, and jittered TTLs so PostgreSQL avoids thundering-herd spikes.
   5. Every redirect response includes `X-Cache` (`HIT` | `MISS` | `NEG-HIT` | `EXPIRED-HIT` | `BYPASS`), `X-Replica-ID`, and `X-Request-ID` headers reflecting the lookup outcome.
-**Plans:** TBD
+**Plans:** 2 plans (2 complete)
 **UI hint**: no
 
 ### Phase 3: Click Telemetry, Background Flush & Stats API
@@ -94,7 +94,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Core Shortening Slice, Schema & Readiness | 4/4 | Complete | 2026-12-25 |
-| 2. Redirection, Cache-Aside & Stampede Protection | 0/TBD | Not started | - |
+| 2. Redirection, Cache-Aside & Stampede Protection | 2/2 | Complete | 2026-12-25 |
 | 3. Click Telemetry, Background Flush & Stats API | 0/TBD | Not started | - |
 | 4. Rate Limiting, Multi-Replica Stack & Graceful Shutdown | 0/TBD | Not started | - |
 | 5. End-to-End Verification Suite & System-Design Docs | 0/TBD | Not started | - |
