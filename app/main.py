@@ -7,8 +7,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.middleware import RequestContextMiddleware
 from app.api.routers import health
 from app.core.config import Settings, get_settings
+from app.core.logging import configure_logging
 
 
 def create_app(
@@ -19,6 +21,7 @@ def create_app(
 ) -> FastAPI:
     """Create and configure a FastAPI application instance without opening sockets."""
     cfg = settings or get_settings()
+    configure_logging(cfg.log_level)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -37,6 +40,7 @@ def create_app(
     application.state.pg_probe = pg_probe
     application.state.redis_probe = redis_probe
 
+    application.add_middleware(RequestContextMiddleware, replica_id=cfg.replica_id)
     application.include_router(health.router)
     # Phase 2 catch-all redirect router mounts last after all fixed routes.
     return application
