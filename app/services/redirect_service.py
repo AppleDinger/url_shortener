@@ -25,7 +25,7 @@ from app.domain.models import (
     UrlRecord,
 )
 from app.repositories.cache import compute_cache_ttl_ms
-from app.repositories.protocols import CacheRepository, UrlRepository
+from app.repositories.protocols import CacheRepository, TelemetryRepository, UrlRepository
 
 logger = get_logger(__name__)
 
@@ -73,10 +73,12 @@ class RedirectService:
         url_repo: UrlRepository,
         cache_repo: CacheRepository | None,
         settings: Settings,
+        telemetry_repo: TelemetryRepository | None = None,
     ) -> None:
         self._url_repo = url_repo
         self._cache_repo = cache_repo
         self._settings = settings
+        self._telemetry_repo = telemetry_repo
 
     async def resolve_redirect(
         self,
@@ -95,6 +97,14 @@ class RedirectService:
         if ALIAS_PATTERN.fullmatch(short_code) is None:
             raise NotFoundError("Short URL not found", headers=_bypass_headers("BYPASS"))
 
+        result = await self._resolve_active_target(short_code, status_code)
+        return await self._record_active_redirect(short_code, result)
+
+    async def _resolve_active_target(
+        self,
+        short_code: str,
+        status_code: int,
+    ) -> RedirectResult:
         if self._cache_repo is None:
             return await self._resolve_from_db(short_code, status_code, cache_status="BYPASS")
 
@@ -110,6 +120,19 @@ class RedirectService:
                 return handled
 
         return await self._handle_cache_miss(self._cache_repo, short_code, status_code)
+
+    async def _record_active_redirect(
+        self,
+        short_code: str,
+        result: RedirectResult,
+    ) -> RedirectResult:
+        if self._telemetry_repo is not None:
+            await self._telemetry_repo.record_redirect(
+                short_code,
+                result.cache_status,
+                datetime.now(UTC).timestamp(),
+            )
+        return result
 
     async def _handle_cache_hit(
         self,

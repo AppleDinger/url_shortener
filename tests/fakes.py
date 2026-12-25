@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
 
 from app.domain.base62 import FIRST_AUTO_ID, MAX_CUSTOM_ID
 from app.domain.exceptions import (
@@ -13,6 +15,20 @@ from app.domain.exceptions import (
 from app.domain.models import UrlRecord
 
 
+def _ensure_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
+def _max_utc_datetime(a: datetime | None, b: datetime | None) -> datetime | None:
+    if a is None:
+        return _ensure_utc(b) if b is not None else None
+    if b is None:
+        return _ensure_utc(a)
+    a_utc = _ensure_utc(a)
+    b_utc = _ensure_utc(b)
+    return a_utc if a_utc >= b_utc else b_utc
+
+
 class InMemoryUrlRepository:
     """In-memory UrlRepository enforcing PostgreSQL constraint evaluation order."""
 
@@ -21,6 +37,7 @@ class InMemoryUrlRepository:
         self.records_by_code: dict[str, UrlRecord] = {}
         self.custom_seq: int = 0
         self.last_allocated_id: int = MAX_CUSTOM_ID
+        self.flush_calls: list[list[tuple[str, int, int, int, datetime | None]]] = []
 
     async def get_by_short_code(self, short_code: str) -> UrlRecord | None:
         return self.records_by_code.get(short_code)
@@ -78,3 +95,30 @@ class InMemoryUrlRepository:
         safe_floor = current_hwm + recovery_margin
         self.last_allocated_id = max(self.last_allocated_id, safe_floor)
         return self.last_allocated_id
+
+    async def flush_stats_batch(
+        self,
+        items: Sequence[tuple[str, int, int, int, datetime | None]],
+    ) -> int:
+        item_list = list(items)
+        self.flush_calls.append(item_list)
+        if not item_list:
+            return 0
+        updated = 0
+        for short_code, clicks, hits, misses, last_accessed_at in sorted(
+            item_list, key=lambda item: item[0]
+        ):
+            existing = self.records_by_code.get(short_code)
+            if existing is None:
+                continue
+            updated_record = replace(
+                existing,
+                click_count=existing.click_count + clicks,
+                cache_hits=existing.cache_hits + hits,
+                cache_misses=existing.cache_misses + misses,
+                last_accessed_at=_max_utc_datetime(existing.last_accessed_at, last_accessed_at),
+            )
+            self.records_by_code[short_code] = updated_record
+            self.records_by_id[updated_record.id] = updated_record
+            updated += 1
+        return updated
