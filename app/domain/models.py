@@ -43,3 +43,20 @@ class PendingTelemetry:
     hits: int = 0
     misses: int = 0
     last_accessed_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StatsSnapshot:
+    """Immutable domain snapshot combining durable PG and pending Redis telemetry."""
+
+    short_code: str
+    long_url: str
+    is_custom_alias: bool
+    total_clicks: int
+    cache_hits: int
+    cache_misses: int
+    cache_hit_ratio: float
+    created_at: datetime
+    expires_at: datetime | None
+    last_accessed_at: datetime | None
+    is_expired: bool

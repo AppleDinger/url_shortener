@@ -26,3 +26,19 @@ class ShortenResponse(BaseModel):
     created_at: datetime
     expires_at: datetime | None
     is_custom_alias: bool
+
+
+class StatsResponse(BaseModel):
+    """Response body returned by GET /api/v1/stats/{short_code}."""
+
+    short_code: str
+    long_url: str
+    is_custom_alias: bool
+    total_clicks: int
+    cache_hits: int
+    cache_misses: int
+    cache_hit_ratio: float
+    created_at: datetime
+    expires_at: datetime | None
+    last_accessed_at: datetime | None
+    is_expired: bool
