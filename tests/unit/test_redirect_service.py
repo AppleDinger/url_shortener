@@ -45,7 +45,7 @@ def _make_settings(**overrides: object) -> Settings:
         "lock_wait_sleep_ms": 25,
     }
     defaults.update(overrides)
-    return Settings(**defaults)  # type: ignore[arg-type]
+    return Settings(_env_file=None, **defaults)  # type: ignore[arg-type]
 
 
 def _make_deps(
@@ -345,9 +345,7 @@ async def test_redis_error_fails_open_to_pg_with_bypass_and_warning_log(
     assert gone_exc.value.headers == {"X-Cache": "BYPASS", "Cache-Control": "no-store"}
 
     logs = [
-        json.loads(line)
-        for line in capsys.readouterr().out.splitlines()
-        if line.startswith("{")
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")
     ]
     assert any(entry.get("event") == "redis_cache_bypass" for entry in logs)
 

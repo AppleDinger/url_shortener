@@ -29,6 +29,7 @@ def _build_test_app(
     cache_repo: RedisCacheRepository | None = None,
 ):
     cfg = settings or Settings(
+        _env_file=None,
         replica_id="api-test-1",
         base_url="http://localhost:8080",
         id_block_size=10,
@@ -107,9 +108,7 @@ async def test_shorten_to_redirect_warm_and_cold_miss_to_hit_flow(
         assert rehit_get.headers["X-Cache"] == "HIT"
 
     logs = [
-        json.loads(line)
-        for line in capsys.readouterr().out.splitlines()
-        if line.startswith("{")
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")
     ]
     assert any(
         entry.get("event") == "request_completed"
@@ -128,6 +127,7 @@ async def test_shorten_to_redirect_warm_and_cold_miss_to_hit_flow(
 async def test_redirect_301_302_overrides_and_422_validation() -> None:
     app, _, _, _ = _build_test_app(
         settings=Settings(
+            _env_file=None,
             replica_id="api-test-1",
             base_url="http://localhost:8080",
             redirect_status_code=302,
@@ -224,6 +224,7 @@ async def test_missing_and_invalid_slug_404_headers_and_bypass() -> None:
 async def test_ttl_seconds_1_expiry_boundary_and_no_slug_recycling() -> None:
     app, _, _, redis_client = _build_test_app(
         settings=Settings(
+            _env_file=None,
             replica_id="api-test-1",
             base_url="http://localhost:8080",
             min_ttl_seconds=1,
@@ -375,9 +376,7 @@ async def test_redis_outage_fails_open_with_bypass_and_structured_logs(
         assert exp_resp.headers["X-Cache"] == "BYPASS"
 
     logs = [
-        json.loads(line)
-        for line in capsys.readouterr().out.splitlines()
-        if line.startswith("{")
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")
     ]
     assert any(entry.get("event") == "redis_cache_bypass" for entry in logs)
     for req_id in ("req-bypass-ok", "req-bypass-404", "req-bypass-410"):
