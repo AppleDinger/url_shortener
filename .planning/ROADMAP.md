@@ -58,7 +58,10 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. A periodic background flush worker (also executed once during application shutdown) atomically rotates pending hashes via Lua `RENAME` + `HSCAN` and batch-updates PostgreSQL sorted by `short_code` (`UPDATE ... FROM unnest(...)`), preserving inflight deltas on DB error until `COMMIT`.
   3. `GET /api/v1/stats/{short_code}` returns `total_clicks`, `cache_hits`, `cache_misses`, `cache_hit_ratio`, `created_at`, `expires_at`, and `is_expired`, summing PostgreSQL + pending + inflight counts so totals never dip across flush rotations.
   4. Stats remain readable after a link expires (`is_expired: true`), while unknown codes return `404 Not Found` using the standard plain JSON error contract.
-**Plans:** TBD
+**Plans:** 2 plans
+Plans:
+- [ ] 03-01-PLAN.md — Telemetry storage, Lua atomics, ClickFlushWorker & RedirectService hook
+- [ ] 03-02-PLAN.md — StatsService, GET /api/v1/stats/{short_code} router, lifespan flush wiring & verification tests
 **UI hint**: no
 
 ### Phase 4: Rate Limiting, Multi-Replica Stack & Graceful Shutdown
