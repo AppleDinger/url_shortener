@@ -456,3 +456,52 @@ async def test_redirect_percent_encodes_non_ascii_location_header() -> None:
             assert resp.status_code == 302
             assert resp.headers["Location"] == expected_location
             assert resp.headers["X-Cache"] == "HIT"
+
+
+async def test_request_context_resets_cache_status_across_sequential_requests(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    app, _, _, _ = _build_test_app()
+
+    async with (
+        LifespanManager(app) as manager,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=manager.app),
+            base_url="http://test",
+            follow_redirects=False,
+        ) as client,
+    ):
+        created = await client.post(
+            "/api/v1/shorten",
+            json={"long_url": "https://example.com/state-reset", "custom_alias": "reset-1"},
+        )
+        assert created.status_code == 201
+
+        hit_resp = await client.get("/reset-1", headers={"X-Request-ID": "req-hit"})
+        assert hit_resp.status_code == 302
+        assert hit_resp.headers["X-Cache"] == "HIT"
+
+        bad_query = await client.get(
+            "/reset-1?redirect=", headers={"X-Request-ID": "req-422-after-hit"}
+        )
+        assert bad_query.status_code == 422
+
+        health = await client.get("/healthz", headers={"X-Request-ID": "req-health-after-hit"})
+        assert health.status_code == 200
+
+    logs = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")
+    ]
+    assert any(
+        entry.get("event") == "request_completed"
+        and entry.get("request_id") == "req-hit"
+        and entry.get("cache_status") == "HIT"
+        for entry in logs
+    )
+    for req_id in ("req-422-after-hit", "req-health-after-hit"):
+        assert any(
+            entry.get("event") == "request_completed"
+            and entry.get("request_id") == req_id
+            and entry.get("cache_status") == "NONE"
+            for entry in logs
+        )

@@ -42,7 +42,7 @@ class RequestContextMiddleware:
         state = scope.setdefault("state", {})
         state["request_id"] = request_id
         state["replica_id"] = self.replica_id
-        state.setdefault("cache_status", "NONE")
+        state["cache_status"] = "NONE"
 
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(
