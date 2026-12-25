@@ -159,7 +159,9 @@ async def test_duplicate_response_headers_overwritten_and_custom_cache_status_lo
     mw = RequestContextMiddleware(inner_app, replica_id="api-real")
     await mw(scope, receive, send)
 
-    replica_vals = [v.decode("latin-1") for k, v in response_headers if k.lower() == b"x-replica-id"]
+    replica_vals = [
+        v.decode("latin-1") for k, v in response_headers if k.lower() == b"x-replica-id"
+    ]
     req_vals = [v.decode("latin-1") for k, v in response_headers if k.lower() == b"x-request-id"]
     assert replica_vals == ["api-real"]
     assert req_vals == ["real-id"]

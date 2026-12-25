@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.errors import register_exception_handlers
 from app.api.middleware import RequestContextMiddleware
 from app.api.routers import health
 from app.core.config import Settings, get_settings
@@ -40,6 +41,7 @@ def create_app(
     application.state.pg_probe = pg_probe
     application.state.redis_probe = redis_probe
 
+    register_exception_handlers(application)
     application.add_middleware(RequestContextMiddleware, replica_id=cfg.replica_id)
     application.include_router(health.router)
     # Phase 2 catch-all redirect router mounts last after all fixed routes.
