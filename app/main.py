@@ -118,7 +118,8 @@ def create_app(
     application.include_router(health.router)
     application.include_router(shorten.router)
     # Phase 2 catch-all redirect router (/{short_code}) MUST be mounted last after all fixed routes.
-    application.include_router(redirect.router)
+    if init_dependencies:
+        application.include_router(redirect.router)
     return application
 
 
