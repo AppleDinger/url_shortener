@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -38,6 +38,10 @@ class InMemoryUrlRepository:
         self.custom_seq: int = 0
         self.last_allocated_id: int = MAX_CUSTOM_ID
         self.flush_calls: list[list[tuple[str, int, int, int, datetime | None]]] = []
+        self.before_flush_chunk: (
+            Callable[[list[tuple[str, int, int, int, datetime | None]], int], Awaitable[None]]
+            | None
+        ) = None
 
     async def get_by_short_code(self, short_code: str) -> UrlRecord | None:
         return self.records_by_code.get(short_code)
@@ -99,26 +103,40 @@ class InMemoryUrlRepository:
     async def flush_stats_batch(
         self,
         items: Sequence[tuple[str, int, int, int, datetime | None]],
+        batch_size: int = 500,
     ) -> int:
+        if batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
         item_list = list(items)
-        self.flush_calls.append(item_list)
         if not item_list:
+            self.flush_calls.append(item_list)
             return 0
+
+        sorted_items = sorted(item_list, key=lambda item: item[0])
+        staged_by_code = dict(self.records_by_code)
+        staged_chunks: list[list[tuple[str, int, int, int, datetime | None]]] = []
         updated = 0
-        for short_code, clicks, hits, misses, last_accessed_at in sorted(
-            item_list, key=lambda item: item[0]
-        ):
-            existing = self.records_by_code.get(short_code)
-            if existing is None:
-                continue
-            updated_record = replace(
-                existing,
-                click_count=existing.click_count + clicks,
-                cache_hits=existing.cache_hits + hits,
-                cache_misses=existing.cache_misses + misses,
-                last_accessed_at=_max_utc_datetime(existing.last_accessed_at, last_accessed_at),
-            )
-            self.records_by_code[short_code] = updated_record
-            self.records_by_id[updated_record.id] = updated_record
-            updated += 1
+
+        for idx in range(0, len(sorted_items), batch_size):
+            chunk = sorted_items[idx : idx + batch_size]
+            if self.before_flush_chunk is not None:
+                await self.before_flush_chunk(chunk, len(staged_chunks))
+            for short_code, clicks, hits, misses, last_accessed_at in chunk:
+                existing = staged_by_code.get(short_code)
+                if existing is None:
+                    continue
+                staged_by_code[short_code] = replace(
+                    existing,
+                    click_count=existing.click_count + clicks,
+                    cache_hits=existing.cache_hits + hits,
+                    cache_misses=existing.cache_misses + misses,
+                    last_accessed_at=_max_utc_datetime(existing.last_accessed_at, last_accessed_at),
+                )
+                updated += 1
+            staged_chunks.append(chunk)
+
+        for code, rec in staged_by_code.items():
+            self.records_by_code[code] = rec
+            self.records_by_id[rec.id] = rec
+        self.flush_calls.extend(staged_chunks)
         return updated

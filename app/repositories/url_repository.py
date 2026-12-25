@@ -187,27 +187,30 @@ class PostgresUrlRepository:
     async def flush_stats_batch(
         self,
         items: Sequence[tuple[str, int, int, int, datetime | None]],
+        batch_size: int = 500,
     ) -> int:
+        if batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
         if not items:
             return 0
         sorted_items = sorted(items, key=lambda item: item[0])
-        short_codes = [item[0] for item in sorted_items]
-        clicks = [item[1] for item in sorted_items]
-        hits = [item[2] for item in sorted_items]
-        misses = [item[3] for item in sorted_items]
-        last_accesses = [item[4] for item in sorted_items]
+        updated_rows = 0
         try:
             async with self._pool.acquire() as conn, conn.transaction():
-                status = await conn.execute(
-                    _FLUSH_STATS_BATCH_SQL,
-                    short_codes,
-                    clicks,
-                    hits,
-                    misses,
-                    last_accesses,
-                )
+                for idx in range(0, len(sorted_items), batch_size):
+                    chunk = sorted_items[idx : idx + batch_size]
+                    status = await conn.execute(
+                        _FLUSH_STATS_BATCH_SQL,
+                        [item[0] for item in chunk],
+                        [item[1] for item in chunk],
+                        [item[2] for item in chunk],
+                        [item[3] for item in chunk],
+                        [item[4] for item in chunk],
+                    )
+                    if status and status.startswith("UPDATE "):
+                        updated_rows += int(status.split()[1])
+                    else:
+                        updated_rows += len(chunk)
         except _TRANSIENT_PG_ERRORS as exc:
             raise ServiceUnavailableError("URL persistence store is unavailable") from exc
-        if status and status.startswith("UPDATE "):
-            return int(status.split()[1])
-        return len(sorted_items)
+        return updated_rows

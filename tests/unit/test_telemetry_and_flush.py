@@ -190,6 +190,7 @@ async def test_drain_inflight_sorts_chunks_and_preserves_inflight_on_pg_failure(
     # First drain fails on PG -> inflight keys remain intact in Redis
     async def failing_flush(
         items: Sequence[tuple[str, int, int, int, datetime | None]],
+        batch_size: int = 500,
     ) -> int:
         raise ServiceUnavailableError("pg down")
 
@@ -245,10 +246,11 @@ async def test_drain_inflight_skips_when_distributed_lock_held() -> None:
 
     async def gated_flush(
         items: Sequence[tuple[str, int, int, int, datetime | None]],
+        batch_size: int = 500,
     ) -> int:
         entered_flush.set()
         await release_flush.wait()
-        return await orig_flush(items)
+        return await orig_flush(items, batch_size=batch_size)
 
     task_1 = asyncio.create_task(telemetry_1.drain_inflight(gated_flush))
     await entered_flush.wait()
@@ -311,6 +313,76 @@ async def test_restarted_worker_preserves_and_drains_orphaned_inflight_keys() ->
     assert rec.cache_hits == 3
     assert rec.cache_misses == 1
     assert await redis_client.smembers(INFLIGHT_KEYS_SET) == set()
+
+
+async def test_multi_chunk_pg_flush_failure_rolls_back_and_recovers_without_double_count() -> None:
+    redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    scripts = RedisScripts(redis_client)
+    telemetry = RedisTelemetryRepository(redis_client, scripts)
+    url_repo = InMemoryUrlRepository()
+
+    codes = ["c1", "c2", "c3"]
+    for idx, code in enumerate(codes, start=1):
+        await _seed_url(url_repo, idx, code)
+        await telemetry.record_redirect(code, "HIT", 1700000000.0 + idx)
+
+    await telemetry.swap_all_pending("api-1", 1)
+
+    # Simulate chunk 2 failing after chunk 1 is staged (batch_size=2 -> 2 chunks).
+    async def fail_chunk_two(
+        chunk: list[tuple[str, int, int, int, datetime | None]],
+        chunk_idx: int,
+    ) -> None:
+        if chunk_idx == 1:
+            raise ServiceUnavailableError("chunk 2 failed")
+
+    url_repo.before_flush_chunk = fail_chunk_two
+    with pytest.raises(ServiceUnavailableError):
+        await telemetry.drain_inflight(url_repo.flush_stats_batch, batch_size=2)
+
+    # Chunk 1 must NOT be committed and inflight keys must remain intact.
+    for code in codes:
+        rec = await url_repo.get_by_short_code(code)
+        assert rec is not None
+        assert rec.click_count == 0
+    assert url_repo.flush_calls == []
+    assert len(await redis_client.smembers(INFLIGHT_KEYS_SET)) == 3
+
+    # Retry succeeds atomically across all chunks with zero double-counting.
+    url_repo.before_flush_chunk = None
+    flushed = await telemetry.drain_inflight(url_repo.flush_stats_batch, batch_size=2)
+    assert flushed == 3
+    assert [len(batch) for batch in url_repo.flush_calls] == [2, 1]
+    for code in codes:
+        rec = await url_repo.get_by_short_code(code)
+        assert rec is not None
+        assert rec.click_count == 1
+    assert await redis_client.smembers(INFLIGHT_KEYS_SET) == set()
+
+    # Verify PostgresUrlRepository runs all chunks inside a single conn.transaction().
+    conn = AsyncMock()
+    conn.execute = AsyncMock(side_effect=["UPDATE 2", asyncpg.PostgresConnectionError("chunk 2")])
+    tx_cm = MagicMock()
+    tx_cm.__aenter__ = AsyncMock(return_value=None)
+    tx_cm.__aexit__ = AsyncMock(return_value=False)
+    conn.transaction = MagicMock(return_value=tx_cm)
+    acquire_cm = MagicMock()
+    acquire_cm.__aenter__ = AsyncMock(return_value=conn)
+    acquire_cm.__aexit__ = AsyncMock(return_value=None)
+    pool = MagicMock()
+    pool.acquire = MagicMock(return_value=acquire_cm)
+
+    pg_repo = PostgresUrlRepository(pool)
+    ts = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+    with pytest.raises(ServiceUnavailableError):
+        await pg_repo.flush_stats_batch(
+            [("c3", 1, 1, 0, ts), ("c1", 1, 1, 0, ts), ("c2", 1, 1, 0, ts)],
+            batch_size=2,
+        )
+    conn.transaction.assert_called_once()
+    assert conn.execute.await_count == 2
+    assert tx_cm.__aexit__.await_args is not None
+    assert isinstance(tx_cm.__aexit__.await_args.args[1], asyncpg.PostgresConnectionError)
 
 
 async def test_postgres_flush_stats_batch_sorts_and_maps_transient_errors() -> None:
@@ -378,6 +450,7 @@ async def test_click_flush_worker_periodic_resilience_and_shutdown_flush(
 
     async def flaky_flush(
         items: Sequence[tuple[str, int, int, int, datetime | None]],
+        batch_size: int = 500,
     ) -> int:
         nonlocal attempts
         attempts += 1
@@ -385,7 +458,7 @@ async def test_click_flush_worker_periodic_resilience_and_shutdown_flush(
             two_attempts.set()
         if attempts == 1:
             raise ServiceUnavailableError("temporary pg outage")
-        return await orig_flush(items)
+        return await orig_flush(items, batch_size=batch_size)
 
     url_repo.flush_stats_batch = flaky_flush  # type: ignore[method-assign]
 
@@ -436,6 +509,7 @@ async def test_click_flush_worker_stop_survives_timeout_and_error(
 
     async def slow_flush(
         items: Sequence[tuple[str, int, int, int, datetime | None]],
+        batch_size: int = 500,
     ) -> int:
         await asyncio.sleep(timedelta(seconds=1).total_seconds())
         return len(items)

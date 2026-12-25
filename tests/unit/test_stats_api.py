@@ -256,10 +256,10 @@ async def test_monotonic_stats_during_mid_flush_swap_pending_and_concurrent_redi
     allow_flush_commit = asyncio.Event()
     orig_flush = url_repo.flush_stats_batch
 
-    async def blocking_flush(items):
+    async def blocking_flush(items, batch_size=500):
         flush_entered.set()
         await allow_flush_commit.wait()
-        return await orig_flush(items)
+        return await orig_flush(items, batch_size=batch_size)
 
     url_repo.flush_stats_batch = blocking_flush  # type: ignore[method-assign]
 
@@ -440,9 +440,9 @@ async def test_lifespan_shutdown_flushes_pending_clicks_before_closing_pools() -
 
     orig_flush = url_repo.flush_stats_batch
 
-    async def tracked_flush(items):
+    async def tracked_flush(items, batch_size=500):
         events.append(f"pg_flush:{len(items)}")
-        return await orig_flush(items)
+        return await orig_flush(items, batch_size=batch_size)
 
     url_repo.flush_stats_batch = tracked_flush  # type: ignore[method-assign]
 

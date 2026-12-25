@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -13,6 +12,7 @@ from redis.exceptions import RedisError
 from app.core.logging import get_logger
 from app.domain.exceptions import ServiceUnavailableError
 from app.domain.models import PendingTelemetry
+from app.repositories.protocols import FlushStatsFn
 from app.repositories.redis_scripts import RedisScripts
 
 logger = get_logger(__name__)
@@ -149,9 +149,7 @@ class RedisTelemetryRepository:
 
     async def drain_inflight(
         self,
-        pg_flush_fn: Callable[
-            [Sequence[tuple[str, int, int, int, datetime | None]]], Awaitable[int]
-        ],
+        pg_flush_fn: FlushStatsFn,
         batch_size: int = 500,
         lock_ttl_ms: int = 30_000,
     ) -> int:
@@ -221,10 +219,7 @@ class RedisTelemetryRepository:
                 for short_code, entry in sorted(aggregated.items(), key=lambda pair: pair[0])
             ]
 
-            flushed_rows = 0
-            for idx in range(0, len(items), batch_size):
-                chunk = items[idx : idx + batch_size]
-                flushed_rows += await pg_flush_fn(chunk)
+            flushed_rows = await pg_flush_fn(items, batch_size=batch_size) if items else 0
 
             try:
                 async with self._redis.pipeline(transaction=False) as pipe:

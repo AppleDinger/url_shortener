@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Protocol
 
 from app.domain.models import CacheLookupResult, PendingTelemetry, UrlRecord
+
+
+class FlushStatsFn(Protocol):
+    """Callable contract for transactional batched telemetry persistence."""
+
+    async def __call__(
+        self,
+        items: Sequence[tuple[str, int, int, int, datetime | None]],
+        batch_size: int = 500,
+    ) -> int: ...
 
 
 class UrlRepository(Protocol):
@@ -34,6 +44,7 @@ class UrlRepository(Protocol):
     async def flush_stats_batch(
         self,
         items: Sequence[tuple[str, int, int, int, datetime | None]],
+        batch_size: int = 500,
     ) -> int: ...
 
 
@@ -48,9 +59,7 @@ class TelemetryRepository(Protocol):
 
     async def drain_inflight(
         self,
-        pg_flush_fn: Callable[
-            [Sequence[tuple[str, int, int, int, datetime | None]]], Awaitable[int]
-        ],
+        pg_flush_fn: FlushStatsFn,
         batch_size: int = 500,
         lock_ttl_ms: int = 30_000,
     ) -> int: ...
