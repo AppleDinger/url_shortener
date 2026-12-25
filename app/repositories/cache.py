@@ -140,6 +140,19 @@ class RedisCacheRepository:
             ttl_ms,
         )
 
+    async def set_sentinel(
+        self,
+        short_code: str,
+        sentinel: str,
+        ttl_ms: int,
+    ) -> None:
+        if ttl_ms <= 0:
+            return
+        try:
+            await self._redis.set(url_cache_key(short_code), sentinel, px=ttl_ms)
+        except RedisError as exc:
+            raise ServiceUnavailableError("Cache store is unavailable") from exc
+
     async def acquire_url_lock(self, short_code: str, token: str, ttl_ms: int) -> bool:
         if ttl_ms <= 0:
             return False

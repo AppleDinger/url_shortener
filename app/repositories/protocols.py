@@ -61,6 +61,13 @@ class CacheRepository(IdSequenceStore, Protocol):
         ttl_ms: int,
     ) -> bool: ...
 
+    async def set_sentinel(
+        self,
+        short_code: str,
+        sentinel: str,
+        ttl_ms: int,
+    ) -> None: ...
+
     async def acquire_url_lock(self, short_code: str, token: str, ttl_ms: int) -> bool: ...
 
     async def release_url_lock(self, short_code: str, token: str) -> bool: ...
