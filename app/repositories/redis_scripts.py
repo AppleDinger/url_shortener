@@ -34,6 +34,23 @@ end
 return cur
 """
 
+# Write a negative/expired sentinel only if no positive or sentinel entry already exists.
+SET_NEGATIVE_IF_ABSENT_LUA = """
+if redis.call("EXISTS", KEYS[1]) == 0 then
+    redis.call("SET", KEYS[1], ARGV[1], "PX", tonumber(ARGV[2]))
+    return 1
+end
+return 0
+"""
+
+# Release a distributed lock only if its stored token matches the caller's UUID token.
+UNLOCK_IF_MATCH_LUA = """
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("DEL", KEYS[1])
+end
+return 0
+"""
+
 
 class RedisScripts:
     """Registers and executes atomic Redis Lua scripts via EVALSHA."""
@@ -41,6 +58,8 @@ class RedisScripts:
     def __init__(self, redis: Redis) -> None:
         self._alloc_block = redis.register_script(ALLOC_BLOCK_LUA)
         self._seed_floor = redis.register_script(SEED_FLOOR_LUA)
+        self._set_negative_if_absent = redis.register_script(SET_NEGATIVE_IF_ABSENT_LUA)
+        self._unlock_if_match = redis.register_script(UNLOCK_IF_MATCH_LUA)
 
     async def alloc_block(self, key: str, block_size: int, min_valid: int) -> tuple[int, int]:
         """Atomically reserve a block of IDs, or return (0, 0) if unseeded."""
@@ -63,3 +82,19 @@ class RedisScripts:
         except RedisError as exc:
             raise ServiceUnavailableError("ID allocator sequence store is unavailable") from exc
         return int(result)
+
+    async def set_negative_if_absent(self, key: str, sentinel: str, ttl_ms: int) -> bool:
+        """Set a negative cache sentinel with PX TTL only if key does not exist."""
+        try:
+            result = await self._set_negative_if_absent(keys=[key], args=[sentinel, ttl_ms])
+        except RedisError as exc:
+            raise ServiceUnavailableError("Cache store is unavailable") from exc
+        return bool(int(result))
+
+    async def unlock_if_match(self, key: str, token: str) -> bool:
+        """Delete lock key only when its value matches token."""
+        try:
+            result = await self._unlock_if_match(keys=[key], args=[token])
+        except RedisError as exc:
+            raise ServiceUnavailableError("Cache store is unavailable") from exc
+        return bool(int(result))

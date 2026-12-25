@@ -5,11 +5,13 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
-from app.domain.models import UrlRecord
+from app.domain.models import CacheLookupResult, UrlRecord
 
 
 class UrlRepository(Protocol):
     """Persistence contract for shortened URLs and allocator high-water mark."""
+
+    async def get_by_short_code(self, short_code: str) -> UrlRecord | None: ...
 
     async def insert_url(
         self,
@@ -41,3 +43,24 @@ class CacheRepository(IdSequenceStore, Protocol):
     """Redis cache and sequence store contract."""
 
     async def ping(self) -> bool: ...
+
+    async def get_url_entry(self, short_code: str) -> CacheLookupResult | None: ...
+
+    async def set_positive_url(
+        self,
+        short_code: str,
+        long_url: str,
+        expires_at: datetime | None,
+        ttl_ms: int,
+    ) -> None: ...
+
+    async def set_negative_if_absent(
+        self,
+        short_code: str,
+        sentinel: str,
+        ttl_ms: int,
+    ) -> bool: ...
+
+    async def acquire_url_lock(self, short_code: str, token: str, ttl_ms: int) -> bool: ...
+
+    async def release_url_lock(self, short_code: str, token: str) -> bool: ...

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from redis.exceptions import RedisError
+
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.domain import base62
@@ -17,7 +19,8 @@ from app.domain.exceptions import (
 )
 from app.domain.models import UrlRecord
 from app.domain.url_validator import validate_long_url
-from app.repositories.protocols import UrlRepository
+from app.repositories.cache import compute_cache_ttl_ms
+from app.repositories.protocols import CacheRepository, UrlRepository
 from app.services.id_allocator import HiLoIdAllocator
 
 logger = get_logger(__name__)
@@ -33,13 +36,39 @@ class UrlService:
         url_repo: UrlRepository,
         id_allocator: HiLoIdAllocator,
         settings: Settings,
+        cache_repo: CacheRepository | None = None,
     ) -> None:
         self._url_repo = url_repo
         self._id_allocator = id_allocator
         self._settings = settings
+        self._cache_repo = cache_repo
 
     def _format_short_url(self, short_code: str) -> str:
         return f"{self._settings.base_url.rstrip('/')}/{short_code}"
+
+    async def _warm_cache(self, record: UrlRecord) -> None:
+        if self._cache_repo is None:
+            return
+        ttl_ms = compute_cache_ttl_ms(
+            self._settings.cache_positive_ttl_seconds,
+            self._settings.cache_ttl_jitter_ratio,
+            record.expires_at,
+        )
+        if ttl_ms <= 0:
+            return
+        try:
+            await self._cache_repo.set_positive_url(
+                record.short_code,
+                record.long_url,
+                record.expires_at,
+                ttl_ms,
+            )
+        except (RedisError, ServiceUnavailableError) as exc:
+            logger.warning(
+                "cache_warm_failed",
+                short_code=record.short_code,
+                error=str(exc),
+            )
 
     async def create_short_url(
         self,
@@ -87,6 +116,7 @@ class UrlService:
                 )
             except ShortCodeCollisionError as exc:
                 raise AliasConflictError(f"Alias '{alias}' is already in use") from exc
+            await self._warm_cache(record)
             return record, self._format_short_url(record.short_code)
 
         for attempt in range(1, MAX_INSERT_ATTEMPTS + 1):
@@ -101,6 +131,7 @@ class UrlService:
                     created_at=created_at,
                     expires_at=expires_at,
                 )
+                await self._warm_cache(record)
                 return record, self._format_short_url(record.short_code)
             except PrimaryKeyCollisionError as exc:
                 logger.warning(

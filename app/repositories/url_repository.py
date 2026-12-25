@@ -37,6 +37,22 @@ RETURNING
     last_accessed_at
 """
 
+_SELECT_BY_SHORT_CODE_SQL = """
+SELECT
+    id,
+    short_code,
+    long_url,
+    is_custom_alias,
+    created_at,
+    expires_at,
+    click_count,
+    cache_hits,
+    cache_misses,
+    last_accessed_at
+FROM urls
+WHERE short_code = $1
+"""
+
 _UPSERT_HWM_SQL = """
 INSERT INTO id_allocator_state (name, last_allocated_id, updated_at)
 VALUES ('url_id', $1, NOW())
@@ -74,6 +90,15 @@ class PostgresUrlRepository:
 
     def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool
+
+    async def get_by_short_code(self, short_code: str) -> UrlRecord | None:
+        try:
+            row = await self._pool.fetchrow(_SELECT_BY_SHORT_CODE_SQL, short_code)
+        except _TRANSIENT_PG_ERRORS as exc:
+            raise ServiceUnavailableError("URL persistence store is unavailable") from exc
+        if row is None:
+            return None
+        return _row_to_url_record(row)
 
     async def next_custom_id(self) -> int:
         try:

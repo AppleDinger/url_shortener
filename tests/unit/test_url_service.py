@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC
+from datetime import UTC, datetime
 
 import fakeredis.aioredis
 import pytest
@@ -17,6 +17,7 @@ from app.domain.exceptions import (
     ReservedAliasError,
     ServiceUnavailableError,
 )
+from app.domain.models import NEGATIVE_404_SENTINEL
 from app.repositories.cache import RedisCacheRepository
 from app.repositories.redis_scripts import ID_SEQ_KEY, RedisScripts
 from app.services.id_allocator import HiLoIdAllocator
@@ -45,7 +46,7 @@ def _build_service(
         block_size=cfg.id_block_size,
         recovery_margin=cfg.id_recovery_margin,
     )
-    return UrlService(url_repo, allocator, cfg), url_repo, redis_client, cfg
+    return UrlService(url_repo, allocator, cfg, cache_repo=cache_repo), url_repo, redis_client, cfg
 
 
 async def test_create_auto_short_url_preserves_long_url_and_canonical_base() -> None:
@@ -184,3 +185,57 @@ async def test_ttl_bounds_and_bool_rejection() -> None:
     )
     assert rec_one.expires_at is not None
     assert int((rec_one.expires_at - rec_one.created_at).total_seconds()) == 1
+
+
+async def test_create_short_url_warms_cache_and_overwrites_negative_sentinel() -> None:
+    repo = InMemoryUrlRepository()
+    redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    scripts = RedisScripts(redis_client)
+    cache_repo = RedisCacheRepository(redis_client, scripts)
+    service, _, _, _ = _build_service(repo=repo, redis=redis_client)
+
+    # Pre-seed a negative 404 sentinel for the custom alias before creation.
+    await cache_repo.set_negative_if_absent("fresh-alias", NEGATIVE_404_SENTINEL, ttl_ms=45_000)
+    stale = await cache_repo.get_url_entry("fresh-alias")
+    assert stale is not None and stale.status == "not_found"
+
+    record, _ = await service.create_short_url(
+        long_url="https://example.com/fresh",
+        custom_alias="fresh-alias",
+    )
+    warmed = await cache_repo.get_url_entry(record.short_code)
+    assert warmed is not None
+    assert warmed.status == "positive"
+    assert warmed.long_url == "https://example.com/fresh"
+
+
+async def test_create_short_url_succeeds_when_cache_warming_fails() -> None:
+    class _FailingCacheRepo(RedisCacheRepository):
+        async def set_positive_url(
+            self,
+            short_code: str,
+            long_url: str,
+            expires_at: datetime | None,
+            ttl_ms: int,
+        ) -> None:
+            raise ServiceUnavailableError("Redis unavailable during write-through")
+
+    repo = InMemoryUrlRepository()
+    redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    cfg = Settings(base_url="http://localhost:8080", id_block_size=10, id_recovery_margin=100)
+    cache_repo = _FailingCacheRepo(redis_client, RedisScripts(redis_client))
+    allocator = HiLoIdAllocator(
+        cache_repo,
+        repo,
+        block_size=cfg.id_block_size,
+        recovery_margin=cfg.id_recovery_margin,
+    )
+    service = UrlService(repo, allocator, cfg, cache_repo=cache_repo)
+
+    record, short_url = await service.create_short_url(
+        long_url="https://example.com/resilient",
+        custom_alias="resilient-link",
+    )
+    assert record.short_code == "resilient-link"
+    assert short_url == "http://localhost:8080/resilient-link"
+

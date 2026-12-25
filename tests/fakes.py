@@ -22,6 +22,9 @@ class InMemoryUrlRepository:
         self.custom_seq: int = 0
         self.last_allocated_id: int = MAX_CUSTOM_ID
 
+    async def get_by_short_code(self, short_code: str) -> UrlRecord | None:
+        return self.records_by_code.get(short_code)
+
     async def next_custom_id(self) -> int:
         if self.custom_seq >= MAX_CUSTOM_ID:
             raise ServiceUnavailableError("Custom ID sequence exhausted")

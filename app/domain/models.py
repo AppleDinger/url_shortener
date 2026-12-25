@@ -4,6 +4,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
+
+NEGATIVE_404_SENTINEL = "__404__"
+EXPIRED_410_SENTINEL = "__410__"
+
+
+@dataclass(frozen=True, slots=True)
+class CacheLookupResult:
+    """Result of a cache-aside lookup for a short code."""
+
+    status: Literal["positive", "not_found", "gone"]
+    long_url: str | None = None
+    expires_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

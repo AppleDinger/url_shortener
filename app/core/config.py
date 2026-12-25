@@ -44,7 +44,24 @@ class Settings(BaseSettings):
     id_block_size: int = Field(default=1000, ge=1)
     id_recovery_margin: int = Field(default=10000, ge=1)
 
+    redirect_status_code: int = 302
+    redirect_301_max_age: int = Field(default=300, ge=0)
+    cache_positive_ttl_seconds: int = Field(default=3600, ge=1)
+    cache_negative_404_ttl_seconds: int = Field(default=45, ge=1)
+    cache_expired_410_ttl_seconds: int = Field(default=300, ge=1)
+    cache_ttl_jitter_ratio: float = Field(default=0.1, ge=0.0, le=1.0)
+    lock_ttl_ms: int = Field(default=2000, ge=100)
+    lock_wait_attempts: int = Field(default=4, ge=0)
+    lock_wait_sleep_ms: int = Field(default=25, ge=1)
+
     log_level: str = "INFO"
+
+    @field_validator("redirect_status_code")
+    @classmethod
+    def _validate_redirect_status_code(cls, value: int) -> int:
+        if value not in (301, 302):
+            raise ValueError("redirect_status_code must be 301 or 302")
+        return value
 
     @field_validator("replica_id")
     @classmethod
