@@ -87,35 +87,35 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| SHRT-01 | Pending | Pending |
-| SHRT-02 | Pending | Pending |
-| SHRT-03 | Pending | Pending |
-| SHRT-04 | Pending | Pending |
-| SHRT-05 | Pending | Pending |
-| REDR-01 | Pending | Pending |
-| REDR-02 | Pending | Pending |
-| REDR-03 | Pending | Pending |
-| CACH-01 | Pending | Pending |
-| CACH-02 | Pending | Pending |
-| CACH-03 | Pending | Pending |
-| CACH-04 | Pending | Pending |
-| STAT-01 | Pending | Pending |
-| STAT-02 | Pending | Pending |
-| STAT-03 | Pending | Pending |
-| DATA-01 | Pending | Pending |
-| OPSV-01 | Pending | Pending |
-| OPSV-02 | Pending | Pending |
-| OPSV-03 | Pending | Pending |
-| OPSV-04 | Pending | Pending |
-| DOCS-01 | Pending | Pending |
-| DOCS-02 | Pending | Pending |
-| DOCS-03 | Pending | Pending |
+| SHRT-01 | Phase 1 | Pending |
+| SHRT-02 | Phase 1 | Pending |
+| SHRT-03 | Phase 1 | Pending |
+| SHRT-04 | Phase 1 | Pending |
+| SHRT-05 | Phase 1 | Pending |
+| REDR-01 | Phase 2 | Pending |
+| REDR-02 | Phase 2 | Pending |
+| REDR-03 | Phase 1 | Pending |
+| CACH-01 | Phase 2 | Pending |
+| CACH-02 | Phase 2 | Pending |
+| CACH-03 | Phase 2 | Pending |
+| CACH-04 | Phase 2 | Pending |
+| STAT-01 | Phase 3 | Pending |
+| STAT-02 | Phase 3 | Pending |
+| STAT-03 | Phase 3 | Pending |
+| DATA-01 | Phase 1 | Pending |
+| OPSV-01 | Phase 4 | Pending |
+| OPSV-02 | Phase 1 | Pending |
+| OPSV-03 | Phase 4 | Pending |
+| OPSV-04 | Phase 4 | Pending |
+| DOCS-01 | Phase 5 | Pending |
+| DOCS-02 | Phase 5 | Pending |
+| DOCS-03 | Phase 5 | Pending |
 
 **Coverage:**
 - v1 requirements: 23 total
-- Mapped to phases: 0
-- Unmapped: 23 ⚠️
+- Mapped to phases: 23
+- Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-12-25*
-*Last updated: 2026-12-25 after initial definition*
+*Last updated: 2026-12-25 after roadmap creation*
