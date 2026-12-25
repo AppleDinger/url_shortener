@@ -11,7 +11,7 @@ from redis.asyncio import Redis
 
 from app.api.errors import register_exception_handlers
 from app.api.middleware import RequestContextMiddleware
-from app.api.routers import health, shorten
+from app.api.routers import health, redirect, shorten
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.repositories.cache import RedisCacheRepository, create_redis_client
@@ -20,6 +20,7 @@ from app.repositories.protocols import CacheRepository, UrlRepository
 from app.repositories.redis_scripts import RedisScripts
 from app.repositories.url_repository import PostgresUrlRepository
 from app.services.id_allocator import HiLoIdAllocator
+from app.services.redirect_service import RedirectService
 from app.services.url_service import UrlService
 
 
@@ -66,7 +67,17 @@ def create_app(
                     block_size=cfg.id_block_size,
                     recovery_margin=cfg.id_recovery_margin,
                 )
-                application.state.url_service = UrlService(resolved_url_repo, allocator, cfg)
+                application.state.url_service = UrlService(
+                    resolved_url_repo,
+                    allocator,
+                    cfg,
+                    cache_repo=resolved_cache_repo,
+                )
+                application.state.redirect_service = RedirectService(
+                    resolved_url_repo,
+                    resolved_cache_repo,
+                    cfg,
+                )
 
                 if pg_probe is not None:
                     application.state.pg_probe = pg_probe
@@ -107,6 +118,7 @@ def create_app(
     application.include_router(health.router)
     application.include_router(shorten.router)
     # Phase 2 catch-all redirect router (/{short_code}) MUST be mounted last after all fixed routes.
+    application.include_router(redirect.router)
     return application
 
 
