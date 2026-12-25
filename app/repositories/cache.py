@@ -74,6 +74,16 @@ class RedisCacheRepository:
         self._redis = redis
         self._scripts = scripts
 
+    @property
+    def redis(self) -> Redis:
+        """Return the underlying async Redis client."""
+        return self._redis
+
+    @property
+    def scripts(self) -> RedisScripts:
+        """Return the registered Redis Lua scripts helper."""
+        return self._scripts
+
     async def alloc_block(self, block_size: int, min_valid: int) -> tuple[int, int]:
         return await self._scripts.alloc_block(ID_SEQ_KEY, block_size, min_valid)
 
