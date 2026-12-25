@@ -9,17 +9,17 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Shortening & Distributed IDs
 
-- [ ] **SHRT-01**: Caller can `POST /api/v1/shorten` with `{ "long_url", "custom_alias"?, "ttl_seconds"? }` and receive `201 Created` with `Location` header, `Cache-Control: no-store`, and metadata (`short_code`, `short_url`, `long_url`, `created_at`, `expires_at`, `is_custom_alias`)
-- [ ] **SHRT-02**: Service validates `long_url` (`MAX_URL_LENGTH=2048`, `http`/`https` schemes only, rejects CRLF/backslashes/invalid hostnames and literal loopback, RFC1918, link-local, CGNAT `100.64.0.0/10`, and IPv6-mapped IPv4 addresses; `ALLOW_PRIVATE_URLS` relaxes IP blocking only for tests) and returns `422` on violations
-- [ ] **SHRT-03**: Service generates collision-free Base62 short codes (`0-9a-zA-Z`, auto-generated IDs starting at `62^6`) using a Redis-backed Hi/Lo range allocator across replicas, bootstrapping and recovering safely from PostgreSQL high-water mark (`id_allocator_state` + `MAX(id)`) after Redis restarts or rollbacks
-- [ ] **SHRT-04**: Caller can provide an optional `custom_alias` (`^[A-Za-z0-9_-]{3,32}$`), isolated from auto-generated IDs, returning `422` for invalid or case-insensitive reserved slugs (`healthz`, `api`, `docs`, `redoc`, `openapi.json`, etc.) and `409 Conflict` for duplicates
-- [ ] **SHRT-05**: Caller can provide an optional `ttl_seconds` (`MIN_TTL_SECONDS=60` default, `1` override in Compose/tests), persisted as UTC `TIMESTAMPTZ` `expires_at`
+- [x] **SHRT-01**: Caller can `POST /api/v1/shorten` with `{ "long_url", "custom_alias"?, "ttl_seconds"? }` and receive `201 Created` with `Location` header, `Cache-Control: no-store`, and metadata (`short_code`, `short_url`, `long_url`, `created_at`, `expires_at`, `is_custom_alias`)
+- [x] **SHRT-02**: Service validates `long_url` (`MAX_URL_LENGTH=2048`, `http`/`https` schemes only, rejects CRLF/backslashes/invalid hostnames and literal loopback, RFC1918, link-local, CGNAT `100.64.0.0/10`, and IPv6-mapped IPv4 addresses; `ALLOW_PRIVATE_URLS` relaxes IP blocking only for tests) and returns `422` on violations
+- [x] **SHRT-03**: Service generates collision-free Base62 short codes (`0-9a-zA-Z`, auto-generated IDs starting at `62^6`) using a Redis-backed Hi/Lo range allocator across replicas, bootstrapping and recovering safely from PostgreSQL high-water mark (`id_allocator_state` + `MAX(id)`) after Redis restarts or rollbacks
+- [x] **SHRT-04**: Caller can provide an optional `custom_alias` (`^[A-Za-z0-9_-]{3,32}$`), isolated from auto-generated IDs, returning `422` for invalid or case-insensitive reserved slugs (`healthz`, `api`, `docs`, `redoc`, `openapi.json`, etc.) and `409 Conflict` for duplicates
+- [x] **SHRT-05**: Caller can provide an optional `ttl_seconds` (`MIN_TTL_SECONDS=60` default, `1` override in Compose/tests), persisted as UTC `TIMESTAMPTZ` `expires_at`
 
 ### Redirection & Error Contract
 
 - [ ] **REDR-01**: Caller requesting `GET /{short_code}` receives the configured default `302 Found` (`Cache-Control: private, no-store`), overridable with `?redirect=301|302` (`301` sets `Cache-Control: public, max-age=...` capped to remaining TTL and `REDIRECT_301_MAX_AGE`)
 - [ ] **REDR-02**: Missing short codes return `404 Not Found` (`Cache-Control: no-store`) and expired links return `410 Gone` without recycling slugs, with the catch-all route registered after fixed routes and `redirect_slashes=False`
-- [ ] **REDR-03**: All `4xx`/`5xx` API errors return consistent plain JSON payloads (`{"error", "detail", "request_id"}`) with standard HTTP status codes
+- [x] **REDR-03**: All `4xx`/`5xx` API errors return consistent plain JSON payloads (`{"error", "detail", "request_id"}`) with standard HTTP status codes
 
 ### Caching & Stampede Protection
 
@@ -33,12 +33,12 @@ Requirements for initial release. Each maps to roadmap phases.
 - [ ] **STAT-01**: Redirects atomically increment per-link click and cache hit/miss counters in Redis (`HINCRBY` on NO-TTL `{stats}:*:pending` hashes, recorded only for existing links to prevent `404` cardinality blowup)
 - [ ] **STAT-02**: Background flush worker runs periodically (and once more during graceful shutdown) to atomically rotate pending hashes via Lua `RENAME` + `HSCAN` and batch-update PostgreSQL sorted by `short_code` (`UPDATE ... FROM unnest(...)`), preserving inflight deltas on DB error until `COMMIT`
 - [ ] **STAT-03**: Caller can `GET /api/v1/stats/{short_code}` to retrieve `total_clicks`, `cache_hits`, `cache_misses`, `cache_hit_ratio`, `created_at`, `expires_at`, and `is_expired` (summing PostgreSQL + pending + inflight counts, remaining readable after link expiration)
-- [ ] **DATA-01**: PostgreSQL uses numbered `.sql` migrations executed once via `schema_migrations` + `pg_advisory_lock` (`migrate` Compose service), defining `BIGINT` primary key, `COLLATE "C"` `UNIQUE (short_code)`, `chk_urls_id_namespace`, `fillfactor = 85` for HOT updates on unindexed telemetry columns, partial `expires_at` index, and `id_allocator_state`
+- [x] **DATA-01**: PostgreSQL uses numbered `.sql` migrations executed once via `schema_migrations` + `pg_advisory_lock` (`migrate` Compose service), defining `BIGINT` primary key, `COLLATE "C"` `UNIQUE (short_code)`, `chk_urls_id_namespace`, `fillfactor = 85` for HOT updates on unindexed telemetry columns, partial `expires_at` index, and `id_allocator_state`
 
 ### Rate Limiting, Scaling & Observability
 
 - [ ] **OPSV-01**: Redis-backed rate limiter limits `POST /api/v1/shorten` per client IP, returning `429 Too Many Requests` with `Retry-After` (fail-open with warning log if Redis is unavailable), extracting client IP safely via `TRUSTED_PROXIES` so spoofed `X-Forwarded-For` headers cannot bypass limits
-- [ ] **OPSV-02**: Service emits structured JSON logs via `structlog` (including `request_id`, `replica_id`, method, path, status, cache status, latency) and exposes `GET /healthz` checking PostgreSQL and Redis readiness
+- [x] **OPSV-02**: Service emits structured JSON logs via `structlog` (including `request_id`, `replica_id`, method, path, status, cache status, latency) and exposes `GET /healthz` checking PostgreSQL and Redis readiness
 - [ ] **OPSV-03**: Replicas execute clean graceful shutdown (exec-form Dockerfile `CMD`, draining in-flight HTTP requests, flushing buffered click counts while pools remain open, then closing Redis via `aclose()` and PostgreSQL pools inside `stop_grace_period`)
 - [ ] **OPSV-04**: `docker-compose.yml` launches `postgres:18-alpine`, `redis:8-alpine` (AOF + `volatile-lru` with NO-TTL invariant on state keys), one-shot `migrate`, 3 FastAPI replicas (`api-1`, `api-2`, `api-3`), and `nginx:1.30-alpine` (dynamic Docker DNS `resolver 127.0.0.11`, `keepalive 32`, passive health checks, `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`) with a single `docker compose up --build`
 
@@ -87,14 +87,14 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| SHRT-01 | Phase 1 | Pending |
-| SHRT-02 | Phase 1 | Pending |
-| SHRT-03 | Phase 1 | Pending |
-| SHRT-04 | Phase 1 | Pending |
-| SHRT-05 | Phase 1 | Pending |
+| SHRT-01 | Phase 1 | Complete |
+| SHRT-02 | Phase 1 | Complete |
+| SHRT-03 | Phase 1 | Complete |
+| SHRT-04 | Phase 1 | Complete |
+| SHRT-05 | Phase 1 | Complete |
 | REDR-01 | Phase 2 | Pending |
 | REDR-02 | Phase 2 | Pending |
-| REDR-03 | Phase 1 | Pending |
+| REDR-03 | Phase 1 | Complete |
 | CACH-01 | Phase 2 | Pending |
 | CACH-02 | Phase 2 | Pending |
 | CACH-03 | Phase 2 | Pending |
@@ -102,9 +102,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | STAT-01 | Phase 3 | Pending |
 | STAT-02 | Phase 3 | Pending |
 | STAT-03 | Phase 3 | Pending |
-| DATA-01 | Phase 1 | Pending |
+| DATA-01 | Phase 1 | Complete |
 | OPSV-01 | Phase 4 | Pending |
-| OPSV-02 | Phase 1 | Pending |
+| OPSV-02 | Phase 1 | Complete |
 | OPSV-03 | Phase 4 | Pending |
 | OPSV-04 | Phase 4 | Pending |
 | DOCS-01 | Phase 5 | Pending |

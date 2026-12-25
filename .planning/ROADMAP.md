@@ -12,7 +12,7 @@ Build a production-grade, API-first Bitly-style URL shortener in Python/FastAPI 
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Core Shortening Slice, Schema & Readiness** - Deliver PostgreSQL migrations, `GET /healthz`, structured JSON logs, plain JSON errors, SSRF-safe URL/alias validation, and `POST /api/v1/shorten` with Redis Hi/Lo Base62 IDs and PG recovery.
+- [x] **Phase 1: Core Shortening Slice, Schema & Readiness** - Deliver PostgreSQL migrations, `GET /healthz`, structured JSON logs, plain JSON errors, SSRF-safe URL/alias validation, and `POST /api/v1/shorten` with Redis Hi/Lo Base62 IDs and PG recovery. (completed 2026-12-25)
 - [ ] **Phase 2: Redirection, Cache-Aside & Stampede Protection** - Deliver `GET /{short_code}` with default `302` / `?redirect=301|302`, `404`/`410` lifecycle, Cache-Aside with expiry-capped jittered `PX` TTLs, Lua-guarded negative caching, `SET NX PX` stampede locking, and `X-Cache` headers.
 - [ ] **Phase 3: Click Telemetry, Background Flush & Stats API** - Deliver Redis `HINCRBY` click/cache counters, Lua `RENAME` + `HSCAN` background and shutdown flush into PostgreSQL via sorted `unnest` updates, and `GET /api/v1/stats/{short_code}`.
 - [ ] **Phase 4: Rate Limiting, Multi-Replica Stack & Graceful Shutdown** - Deliver single-command `docker compose up --build` (Postgres 18, Redis 8, `migrate`, 3 API replicas, Nginx 1.30), proxy-safe `429` + `Retry-After` rate limiting (fail-open), and clean `SIGTERM` drains.
@@ -31,10 +31,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. Auto-generated short codes are collision-free Base62 (`0-9a-zA-Z`, starting at `62^6`) allocated in Hi/Lo ranges from Redis across replicas, and recover safely from PostgreSQL's high-water mark (`id_allocator_state` + `MAX(id)`) after Redis restarts or rollbacks without collisions.
   4. Custom aliases (`^[A-Za-z0-9_-]{3,32}$`) remain isolated from auto-generated IDs, return `409 Conflict` on duplicates, and return `422` for invalid or case-insensitive reserved slugs (`healthz`, `api`, `docs`, `redoc`, `openapi.json`, etc.); invalid `long_url` values (`MAX_URL_LENGTH=2048`, non-`http`/`https`, CRLF/backslashes, invalid hostnames, literal loopback, RFC1918, link-local, CGNAT `100.64.0.0/10`, and IPv6-mapped IPv4 unless `ALLOW_PRIVATE_URLS` relaxes IP blocking for tests) also return `422`.
   5. Every `4xx`/`5xx` API error returns plain JSON `{"error", "detail", "request_id"}` with standard HTTP status codes, and every request emits structured JSON logs via `structlog` containing `request_id`, `replica_id`, method, path, status, cache status, and latency.
-**Plans:** TBD
-**UI hint**: no
-
-### Phase 2: Redirection, Cache-Aside & Stampede Protection
+**Plans:** 4 plans (4 complete)
 **Goal:** Callers can resolve short links at low latency with configurable `302`/`301` redirect semantics, accurate `404`/`410` lifecycle handling, resilient Redis caching with negative-cache race safety, and hot-key stampede protection.
 **Mode:** mvp
 **Depends on:** Phase 1
@@ -93,7 +90,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Core Shortening Slice, Schema & Readiness | 0/TBD | Not started | - |
+| 1. Core Shortening Slice, Schema & Readiness | 4/4 | Complete | 2026-12-25 |
 | 2. Redirection, Cache-Aside & Stampede Protection | 0/TBD | Not started | - |
 | 3. Click Telemetry, Background Flush & Stats API | 0/TBD | Not started | - |
 | 4. Rate Limiting, Multi-Replica Stack & Graceful Shutdown | 0/TBD | Not started | - |
