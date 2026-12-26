@@ -19,3 +19,8 @@ htmlcov/
 
 # Local environment overrides
 .env
+
+# GSD planning and agent tooling
+.planning/
+.agents/
+
